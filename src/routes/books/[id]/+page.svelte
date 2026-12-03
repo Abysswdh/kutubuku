@@ -468,6 +468,138 @@
 		</div>
 	{/if}
 
+<!-- Smart Reading Prediction -->
+<section class="rounded-3xl border border-teal-200 bg-white p-6 shadow-xs">
+
+    <h2 class="text-base font-bold text-teal-700">
+        ✨ {t(lang, 'Prediksi Membaca', 'Reading Prediction')}
+    </h2>
+
+    <p class="mt-1 text-xs text-zinc-500">
+        {t(lang,
+            'Estimasi berdasarkan histori membaca selama maksimal 14 hari terakhir.',
+            'Estimation based on up to 14 days of reading history.')}
+    </p>
+
+    {#if data.prediction}
+        {@const prediction = data.prediction}
+
+        <div class="mt-4 grid grid-cols-2 gap-3">
+
+            <!-- Remaining Pages -->
+            <div class="rounded-xl bg-zinc-50 p-3">
+                <p class="text-xs text-zinc-500">
+                    {t(lang, 'Sisa Halaman', 'Remaining Pages')}
+                </p>
+                <p class="mt-1 text-xl font-bold text-teal-700">
+                    {prediction.remainingPages}
+                </p>
+                <p class="text-xs text-zinc-400">
+                    {t(lang, 'halaman', 'pages')}
+                </p>
+            </div>
+
+            <!-- Reading Pace -->
+            <div class="rounded-xl bg-zinc-50 p-3">
+                <p class="text-xs text-zinc-500">
+                    {t(lang, 'Rata-rata Membaca', 'Reading Pace')}
+                </p>
+                <p class="mt-1 text-xl font-bold text-teal-700">
+                    {prediction.avgPagesPerDay?.toFixed(1) ?? '—'}
+                </p>
+                <p class="text-xs text-zinc-400">
+                    {t(lang, 'halaman/hari', 'pages/day')}
+                </p>
+            </div>
+
+            <!-- Reading Speed -->
+            <div class="rounded-xl bg-zinc-50 p-3">
+                <p class="text-xs text-zinc-500">
+                    {t(lang, 'Kecepatan Membaca', 'Reading Speed')}
+                </p>
+                <p class="mt-1 text-xl font-bold text-teal-700">
+                    {prediction.pagesPerHour?.toFixed(1) ?? '—'}
+                </p>
+                <p class="text-xs text-zinc-400">
+                    {t(lang, 'halaman/jam', 'pages/hour')}
+                </p>
+            </div>
+
+            <!-- Remaining Reading Time -->
+            <div class="rounded-xl bg-zinc-50 p-3">
+                <p class="text-xs text-zinc-500">
+                    {t(lang, 'Sisa Waktu Membaca', 'Remaining Reading Time')}
+                </p>
+                <p class="mt-1 text-xl font-bold text-teal-700">
+                    {#if prediction.remainingMinutes !== null}
+                        {Math.floor(prediction.remainingMinutes / 60)}j
+                        {prediction.remainingMinutes % 60}m
+                    {:else}
+                        —
+                    {/if}
+                </p>
+                <p class="text-xs text-zinc-400">
+                    {t(lang, 'waktu efektif', 'effective reading time')}
+                </p>
+            </div>
+
+        </div>
+
+        <!-- Predicted Finish Date -->
+        <div class="mt-4 rounded-xl bg-teal-50 p-4">
+
+            <p class="text-xs font-semibold text-teal-700">
+                📅 {t(lang, 'Prediksi Tanggal Selesai', 'Predicted Finish Date')}
+            </p>
+
+            {#if prediction.remainingPages === 0}
+                <p class="mt-1 text-lg font-bold text-teal-800">
+                    {t(lang, 'Buku sudah selesai!', 'Book completed!')}
+                </p>
+
+            {:else if prediction.predictedFinishDate}
+                <p class="mt-1 text-xl font-bold text-teal-800">
+                    {new Date(
+                        prediction.predictedFinishDate + 'T00:00:00Z'
+                    ).toLocaleDateString(
+                        lang === 'id' ? 'id-ID' : 'en-US',
+                        {
+                            day: 'numeric',
+                            month: 'long',
+                            year: 'numeric',
+                            timeZone: 'UTC'
+                        }
+                    )}
+                </p>
+
+                <p class="mt-1 text-xs text-teal-600">
+                    {t(lang,
+                        `Diperkirakan selesai dalam ${prediction.estimatedDays} hari.`,
+                        `Estimated to finish in ${prediction.estimatedDays} days.`)}
+                </p>
+
+            {:else}
+                <p class="mt-2 text-sm text-zinc-600">
+                    {t(lang,
+                        'Prediksi belum tersedia. Catat sesi membaca dan pastikan buku berstatus sedang dibaca.',
+                        'Prediction unavailable. Log reading sessions and make sure the book is currently being read.')}
+                </p>
+            {/if}
+
+        </div>
+
+    {:else}
+        <div class="mt-4 rounded-xl bg-zinc-50 p-4">
+            <p class="text-sm text-zinc-500">
+                {t(lang,
+                    'Data prediksi belum tersedia.',
+                    'Prediction data is not available yet.')}
+            </p>
+        </div>
+    {/if}
+
+</section>
+
 	<!-- Log Session Form -->
 	<section
 		aria-labelledby="log-form-title"

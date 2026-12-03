@@ -274,22 +274,275 @@
 				</p>
 			</div>
 
-			<div class="grid grid-cols-2 gap-2 pt-1 text-xs">
-				<div class="rounded-xl bg-zinc-50 px-3 py-2">
-					<span class="block text-[10px] font-bold text-zinc-400 uppercase">
-						{t(lang, 'Target Selesai', 'Target Finish')}
-					</span>
-					<span class="font-extrabold text-zinc-900">{weeklyPlan.targetFinishDate ?? '—'}</span>
-				</div>
-				<div class="rounded-xl bg-zinc-50 px-3 py-2">
-					<span class="block text-[10px] font-bold text-zinc-400 uppercase">
-						{t(lang, 'Kecepatan Target', 'Predicted Pace')}
-					</span>
-					<span class="font-extrabold text-zinc-900">
-						{weeklyPlan.estimatedPagesPerDay ?? weeklyPlan.targetPagesPerDay} {t(lang, 'hlm/hari', 'pg/day')}
-					</span>
-				</div>
-			</div>
+			<!-- Reading Prediction Comparison -->
+
+{@const dayDifference =
+    weeklyPlan.targetFinishDate && weeklyPlan.predictedFinishDate
+        ? Math.round(
+            (
+                new Date(weeklyPlan.predictedFinishDate).getTime() -
+                new Date(weeklyPlan.targetFinishDate).getTime()
+            ) / 86400000
+        )
+        : null
+}
+
+<div class="grid grid-cols-2 gap-3 pt-2">
+
+    <!-- Target Finish Date -->
+    <div class="rounded-xl bg-zinc-50 p-3">
+        <p class="text-xs font-bold text-zinc-400 uppercase">
+            {t(lang, 'Target Selesai', 'Target Finish')}
+        </p>
+
+        <p class="mt-1 font-extrabold text-zinc-900">
+            {weeklyPlan.targetFinishDate
+    ? new Date(
+        weeklyPlan.targetFinishDate + 'T00:00:00Z'
+      ).toLocaleDateString(
+        lang === 'id' ? 'id-ID' : 'en-US',
+        {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+            timeZone: 'UTC'
+        }
+      )
+    : '—'}
+        </p>
+			<p class="mt-1 text-xs text-zinc-500">
+				{t(lang,
+					'Berdasarkan jadwal membaca yang kamu atur.',
+					'Based on your planned reading schedule.')}
+			</p>
+    </div>
+
+    <!-- Predicted Finish Date -->
+    <div class="rounded-xl bg-teal-50 p-3">
+        <p class="text-xs font-bold text-teal-600 uppercase">
+            {t(lang, 'Prediksi Selesai', 'Predicted Finish')}
+        </p>
+
+        <p class="mt-1 font-extrabold text-teal-800">
+            {weeklyPlan.predictedFinishDate
+    ? new Date(
+        weeklyPlan.predictedFinishDate + 'T00:00:00Z'
+      ).toLocaleDateString(
+        lang === 'id' ? 'id-ID' : 'en-US',
+        {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+            timeZone: 'UTC'
+        }
+      )
+    : '—'}
+        </p>
+		<p class="mt-1 text-xs text-teal-600">
+    {t(lang,
+        'Berdasarkan kebiasaan membaca aktualmu.',
+        'Based on your actual reading habits.')}
+</p>
+    </div>
+
+    <!-- Target Reading Pace -->
+    <div class="rounded-xl bg-zinc-50 p-3">
+        <p class="text-xs text-zinc-500">
+            {t(lang, 'Target Membaca', 'Target Pace')}
+        </p>
+
+        <p class="mt-1 text-xl font-extrabold text-zinc-900">
+            {weeklyPlan.targetPagesPerDay}
+        </p>
+
+        <p class="text-xs text-zinc-400">
+            {t(lang, 'halaman/hari terjadwal', 'pages/scheduled day')}
+        </p>
+    </div>
+
+    <!-- Actual Reading Pace -->
+    <div class="rounded-xl bg-teal-50 p-3">
+        <p class="text-xs text-teal-600">
+            {t(lang, 'Rata-rata Aktual', 'Actual Pace')}
+        </p>
+
+        <p class="mt-1 text-xl font-extrabold text-teal-800">
+            {weeklyPlan.estimatedPagesPerDay?.toFixed(1) ?? '—'}
+        </p>
+
+        <p class="text-xs text-teal-600">
+            {t(lang, 'halaman/hari kalender', 'pages/calendar day')}
+        </p>
+    </div>
+
+</div>
+
+<!-- Temporary Prediction Indicator -->
+
+{#if weeklyPlan.historyDays != null
+    && weeklyPlan.historyDays > 0
+    && weeklyPlan.historyDays < 7}
+
+    <div class="rounded-xl border border-amber-200 bg-amber-50 p-4">
+
+        <p class="text-sm font-bold text-amber-800">
+            ℹ️ {t(lang,
+                'Estimasi Sementara',
+                'Temporary Estimation')}
+        </p>
+
+        <p class="mt-2 text-xs leading-relaxed text-amber-700">
+            {t(lang,
+                `Histori membacamu baru tercatat pada ${weeklyPlan.historyDays} hari aktif. Tambahkan aktivitas membaca pada hari berikutnya agar prediksi lebih representatif.`,
+                `You have reading history from ${weeklyPlan.historyDays} active days. Keep logging your reading activity to improve the estimation.`)}
+        </p>
+
+        <div class="mt-3 h-2 overflow-hidden rounded-full bg-amber-200">
+            <div
+                class="h-full rounded-full bg-amber-500 transition-all"
+                style:width={`${Math.min(
+                    weeklyPlan.historyDays / 7 * 100,
+                    100
+                )}%`}
+            ></div>
+        </div>
+
+        <p class="mt-2 text-xs text-amber-700">
+            {weeklyPlan.historyDays}/7
+            {t(lang, 'hari aktif membaca', 'active reading days')}
+        </p>
+
+    </div>
+
+{/if}
+
+<!-- Prediction Status and Recommendation -->
+
+{#if dayDifference !== null}
+
+    <div class="rounded-xl border border-teal-100 bg-teal-50 p-4">
+
+        {#if dayDifference < 0}
+
+            <p class="text-sm font-extrabold text-teal-800">
+                ✅ {t(lang,
+                    `${Math.abs(dayDifference)} hari lebih awal`,
+                    `${Math.abs(dayDifference)} days ahead of schedule`)}
+            </p>
+
+            <p class="mt-3 text-xs font-bold text-teal-700">
+                ✨ {t(lang, 'Rekomendasi Membaca', 'Reading Recommendation')}
+            </p>
+
+            <p class="mt-1 text-sm leading-relaxed text-zinc-600">
+                {t(lang,
+                    'Kebiasaan membacamu saat ini mendukung target selesai. Pertahankan konsistensimu!',
+                    'Your current reading habit supports your target. Keep up the consistency!')}
+            </p>
+
+        {:else if dayDifference > 0}
+
+            <p class="text-sm font-extrabold text-amber-700">
+                ⚠️ {t(lang,
+                    `Diperkirakan terlambat ${dayDifference} hari`,
+                    `Estimated to be ${dayDifference} days behind schedule`)}
+            </p>
+
+            <p class="mt-3 text-xs font-bold text-teal-700">
+                ✨ {t(lang, 'Rekomendasi Membaca', 'Reading Recommendation')}
+            </p>
+
+            {#if weeklyPlan.requiredPagesPerReadingDay != null}
+
+    <div class="mt-3 grid grid-cols-2 gap-2">
+
+        <div class="rounded-xl bg-white p-3">
+            <p class="text-xs text-zinc-500">
+                {t(lang, 'Sisa Halaman', 'Remaining Pages')}
+            </p>
+            <p class="mt-1 text-xl font-bold text-teal-700">
+                {weeklyPlan.remainingPages}
+            </p>
+        </div>
+
+        <div class="rounded-xl bg-white p-3">
+            <p class="text-xs text-zinc-500">
+                {t(lang, 'Sisa Hari Terjadwal', 'Remaining Reading Days')}
+            </p>
+            <p class="mt-1 text-xl font-bold text-teal-700">
+                {weeklyPlan.remainingReadingDays}
+            </p>
+        </div>
+
+    </div>
+
+    <div class="mt-3 rounded-xl bg-white p-3">
+
+        <p class="text-xs text-zinc-500">
+            {t(lang,
+                'Target Membaca yang Dibutuhkan',
+                'Required Reading Pace')}
+        </p>
+
+        <p class="mt-1 text-xl font-bold text-teal-700">
+            {weeklyPlan.requiredPagesPerReadingDay}
+            {t(lang, 'hlm/hari terjadwal', 'pages/scheduled day')}
+        </p>
+
+        <p class="mt-2 text-sm leading-relaxed text-zinc-600">
+            {t(lang,
+                `Untuk mencapai target selesai, kamu perlu membaca minimal ${weeklyPlan.requiredPagesPerReadingDay} halaman pada setiap hari membaca yang tersisa. Jika terlalu berat, pertimbangkan memperpanjang jadwal.`,
+                `To reach your target, read at least ${weeklyPlan.requiredPagesPerReadingDay} pages on each remaining scheduled reading day. Consider extending your schedule if needed.`)}
+        </p>
+
+    </div>
+
+{:else}
+
+    <p class="mt-2 text-sm text-zinc-600">
+        {t(lang,
+            'Tidak ada hari membaca yang tersisa sebelum target selesai. Silakan sesuaikan kembali jadwal membacamu.',
+            'No scheduled reading days remain before your deadline. Please adjust your reading schedule.')}
+    </p>
+
+{/if}
+
+        {:else}
+
+            <p class="text-sm font-extrabold text-teal-800">
+                🎯 {t(lang,
+                    'Prediksi sesuai target!',
+                    'Your prediction is on target!')}
+            </p>
+
+            <p class="mt-2 text-sm text-zinc-600">
+                {t(lang,
+                    'Pertahankan kebiasaan membacamu untuk menyelesaikan buku tepat waktu.',
+                    'Maintain your reading habit to finish the book on time.')}
+            </p>
+
+        {/if}
+
+        <p class="mt-3 text-xs text-zinc-500">
+            {t(lang,
+                'Prediksi dapat berubah mengikuti histori membaca terbaru.',
+                'Predictions may change based on your latest reading history.')}
+        </p>
+
+    </div>
+
+{:else}
+
+    <div class="rounded-xl bg-zinc-50 p-4">
+        <p class="text-sm text-zinc-500">
+            {t(lang,
+                'Prediksi belum tersedia. Catat sesi membaca untuk mendapatkan estimasi berdasarkan kebiasaan membacamu.',
+                'Prediction unavailable. Log reading sessions to receive a personalized estimation.')}
+        </p>
+    </div>
+
+{/if}
+
 		{:else}
 			<div>
 				<h2 class="text-base font-extrabold text-zinc-900">
