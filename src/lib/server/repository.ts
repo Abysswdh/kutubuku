@@ -373,12 +373,48 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 				b.bookid AS "bookId",
 				b.title AS "bookTitle",
 				rs.pagesperdaytarget AS "targetPagesPerDay",
-				rs.estimatedpagesperday AS "estimatedPagesPerDay",
+				pred.avg_pages_per_day AS "estimatedPagesPerDay",
+				pred.remaining_pages AS "remainingPages",
+				(
+					SELECT COUNT(*)::int
+					FROM generate_series(
+						GREATEST(
+							(NOW() AT TIME ZONE 'Asia/Jakarta')::date + 1,
+							rs.startdate
+						)::timestamp,
+						rs.targetfinishdate::timestamp,
+						INTERVAL '1 day'
+					) AS d(read_date)
+					WHERE EXISTS (
+						SELECT 1
+						FROM schedule_reading_day srd
+						WHERE srd.scheduleid = rs.scheduleid
+						AND srd.dayofweek =
+							EXTRACT(ISODOW FROM d.read_date)
+					)
+					OR NOT EXISTS (
+						SELECT 1
+						FROM schedule_reading_day srd
+						WHERE srd.scheduleid = rs.scheduleid
+					)
+				) AS "remainingReadingDays",
+				(
+					SELECT COUNT(DISTINCT pl.logdate)::int
+					FROM progress_log pl
+					WHERE pl.userbookid = ub.userbookid
+					AND pl.logdate BETWEEN
+						(NOW() AT TIME ZONE 'Asia/Jakarta')::date - 13
+						AND (NOW() AT TIME ZONE 'Asia/Jakarta')::date
+				) AS "historyDays",
 				TO_CHAR(rs.targetfinishdate, 'YYYY-MM-DD') AS "targetFinishDate",
-				TO_CHAR(rs.predictedfinishdate, 'YYYY-MM-DD') AS "predictedFinishDate"
+				TO_CHAR(pred.predicted_finish_date, 'YYYY-MM-DD') AS "predictedFinishDate"
 			FROM reading_schedule rs
 			JOIN user_book ub ON ub.userbookid = rs.userbookid
 			JOIN book b ON b.bookid = ub.bookid
+			LEFT JOIN LATERAL
+				calculate_reading_prediction(
+					TRIM(ub.userbookid)
+				) pred ON TRUE
 			WHERE ub.userid = ${userId} AND rs.status = 'active'
 			ORDER BY rs.createdat DESC
 			LIMIT 1
@@ -409,11 +445,25 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 			scheduleId,
 			bookId: String(sched.bookId).trim(),
 			targetPagesPerDay,
-			estimatedPagesPerDay: sched.estimatedPagesPerDay
-				? Number(sched.estimatedPagesPerDay)
-				: targetPagesPerDay,
+			estimatedPagesPerDay:
+				sched.estimatedPagesPerDay != null
+					? Number(sched.estimatedPagesPerDay)
+					: undefined,
 			targetFinishDate: sched.targetFinishDate ?? undefined,
 			predictedFinishDate: sched.predictedFinishDate ?? undefined,
+			historyDays: Number(sched.historyDays),
+			remainingPages: Number(sched.remainingPages),
+			remainingReadingDays:
+				Number(sched.remainingReadingDays),
+
+			requiredPagesPerReadingDay:
+				Number(sched.remainingReadingDays) > 0
+				&& sched.remainingPages != null
+					? Math.ceil(
+						Number(sched.remainingPages) /
+						Number(sched.remainingReadingDays)
+					)
+					: undefined,
 			recommendedBookTitle: sched.bookTitle,
 			rationale: `Reading ${targetPagesPerDay} pages across ${activeDays.length} day${activeDays.length === 1 ? '' : 's'}/week for "${sched.bookTitle}".`,
 			projectedWeeklyPages: targetPagesPerDay * activeDays.length,
@@ -692,6 +742,8 @@ export async function createReadingSchedule(
 	const sessionsNeeded = Math.ceil(remainingPages / targetPages);
 
 	const cursor = new Date(`${ub.todayStr}T00:00:00Z`);
+	// Start the reading schedule from tomorrow
+	cursor.setUTCDate(cursor.getUTCDate() + 1);
 	const upcomingDates: string[] = [];
 	let matchedCount = 0;
 	let finishDateStr = String(ub.todayStr);
@@ -726,7 +778,7 @@ export async function createReadingSchedule(
 			pagesperdaytarget, estimatedpagesperday, predictedfinishdate, status
 		)
 		VALUES (
-			${scheduleId}, ${userBookId}, ${ub.todayStr}, ${finishDateStr},
+			${scheduleId}, ${userBookId}, ${upcomingDates[0]}, ${finishDateStr},
 			${targetPages}, ${targetPages}, ${finishDateStr}, 'active'
 		)
 	`;
@@ -781,43 +833,213 @@ export async function updateScheduleDayStatus(
 }
 
 export async function createReadingSession(
-	input: LogSessionInput,
-	userId = DEFAULT_USER_ID
+    input: LogSessionInput,
+    userId = DEFAULT_USER_ID
 ): Promise<LogSessionResult> {
-	const result = mockLogSession(input);
-	const sql = getDb();
-	if (!sql) return result;
 
-	try {
-		const [ub] = await sql`
-			SELECT ub.userbookid AS "userBookId", ub.currentpage AS "currentPage", b.pagecount AS "pageCount"
-			FROM user_book ub
-			JOIN book b ON b.bookid = ub.bookid
-			WHERE ub.userid = ${userId} AND (TRIM(ub.bookid) = ${input.bookId} OR TRIM(ub.userbookid) = ${input.bookId})
-			LIMIT 1
-		`;
-		if (ub) {
-			const [plCount] = await sql`SELECT COUNT(*)::int AS cnt FROM progress_log`;
-			const plId = `PL${String(Number(plCount?.cnt ?? 10) + 1).padStart(8, '0')}`;
-			const startPage = Number(ub.currentPage);
-			const pagesRead = Math.max(1, Math.round(input.pagesRead));
-			const currentPage = startPage + pagesRead;
-			const newBookPage = Math.min(Number(ub.pageCount), currentPage);
-			const newStatus = newBookPage >= Number(ub.pageCount) ? 'finished' : 'reading';
+    const sql = getDb();
 
-			await sql`
-				INSERT INTO progress_log (progresslogid, userbookid, logdate, startpage, pagesread, currentpage, minutesread, note)
-				VALUES (${plId}, ${ub.userBookId}, CURRENT_DATE, ${startPage}, ${pagesRead}, ${currentPage}, ${input.minutesRead ?? null}, ${input.notes ?? null})
-			`;
-			await sql`
-				UPDATE user_book
-				SET currentpage = ${newBookPage}, status = ${newStatus}
-				WHERE userbookid = ${ub.userBookId}
-			`;
-		}
-	} catch (err) {
-		console.warn('[kutubuku/db] Log session fallback to mock:', err);
-	}
+    // Only use mock data when database is unavailable
+    if (!sql) {
+        return mockLogSession(input);
+    }
 
-	return result;
+    const book = await fetchBookById(
+        input.bookId,
+        userId
+    );
+
+    if (!book?.userBookId) {
+        throw new Error('Book not found.');
+    }
+	const userBookId = book.userBookId;
+    const requestedPages = Math.round(Number(input.pagesRead));
+    const minutesRead = input.minutesRead == null
+        ? null
+        : Math.round(Number(input.minutesRead));
+
+    if (!Number.isSafeInteger(requestedPages) ||
+        requestedPages <= 0) {
+        throw new Error('Invalid number of pages.');
+    }
+
+    if (minutesRead !== null &&
+        (!Number.isSafeInteger(minutesRead) || minutesRead <= 0)) {
+        throw new Error('Invalid reading duration.');
+    }
+
+    const dailyGoal = await fetchDailyGoal(userId);
+
+    const saved = await sql.begin(async (tx) => {
+
+        // Prevent duplicate progress log IDs
+        await tx`
+            LOCK TABLE progress_log
+            IN SHARE ROW EXCLUSIVE MODE
+        `;
+
+        // Find the book owned by the current user
+        const [ub] = await tx`
+            SELECT
+                ub.userbookid AS "userBookId",
+                ub.currentpage AS "currentPage",
+                b.pagecount AS "pageCount"
+            FROM user_book ub
+            JOIN book b
+                ON b.bookid = ub.bookid
+            WHERE ub.userid = ${userId}
+			AND ub.userbookid = ${userBookId}
+			FOR UPDATE OF ub
+        `;
+
+        if (!ub) {
+            throw new Error('Book not found in database.');
+        }
+
+        const startPage = Number(ub.currentPage);
+        const remainingPages =
+            Number(ub.pageCount) - startPage;
+
+        if (remainingPages <= 0) {
+            throw new Error('Book is already completed.');
+        }
+
+        const pagesRead = Math.min(
+            requestedPages,
+            remainingPages
+        );
+
+        const currentPage = startPage + pagesRead;
+
+        const newStatus =
+            currentPage >= Number(ub.pageCount)
+                ? 'finished'
+                : 'reading';
+
+        // Generate progress log ID
+        const [maxLog] = await tx`
+            SELECT COALESCE(
+                MAX(SUBSTRING(progresslogid FROM 3)::int),
+                0
+            ) AS cnt
+            FROM progress_log
+        `;
+
+        const plId = `PL${String(
+            Number(maxLog.cnt) + 1
+        ).padStart(8, '0')}`;
+
+        // Save reading history
+        const [log] = await tx`
+            INSERT INTO progress_log (
+                progresslogid,
+                userbookid,
+                logdate,
+                startpage,
+                pagesread,
+                currentpage,
+                minutesread,
+                note
+            )
+            VALUES (
+                ${plId},
+                ${ub.userBookId},
+                CURRENT_DATE,
+                ${startPage},
+                ${pagesRead},
+                ${currentPage},
+                ${minutesRead},
+                ${input.notes ?? null}
+            )
+            RETURNING
+                TO_CHAR(logdate, 'YYYY-MM-DD') AS "loggedAt",
+                createdat AS "createdAt"
+        `;
+
+        // Update actual book progress
+        await tx`
+            UPDATE user_book
+            SET
+                currentpage = ${currentPage},
+                status = ${newStatus},
+                dropreason = NULL,
+                startdate = COALESCE(startdate, CURRENT_DATE),
+                enddate = CASE
+                    WHEN ${newStatus} = 'finished'
+                        THEN CURRENT_DATE
+                    ELSE NULL
+                END
+            WHERE userbookid = ${ub.userBookId}
+        `;
+
+        // Update reading streak
+        await tx`
+            UPDATE app_user
+            SET
+                currentstreak = CASE
+                    WHEN lastactivitydate = CURRENT_DATE
+                        THEN currentstreak
+                    WHEN lastactivitydate = CURRENT_DATE - 1
+                        THEN currentstreak + 1
+                    ELSE 1
+                END,
+                longeststreak = GREATEST(
+                    longeststreak,
+                    CASE
+                        WHEN lastactivitydate = CURRENT_DATE
+                            THEN currentstreak
+                        WHEN lastactivitydate = CURRENT_DATE - 1
+                            THEN currentstreak + 1
+                        ELSE 1
+                    END
+                ),
+                lastactivitydate = CURRENT_DATE
+            WHERE userid = ${userId}
+        `;
+
+        return {
+            plId,
+            startPage,
+            pagesRead,
+            currentPage,
+            newStatus,
+            loggedAt: String(log.loggedAt),
+            createdAt: new Date(log.createdAt).toISOString()
+        };
+    });
+
+    // Retrieve updated user statistics
+    const stats = await fetchUserStats(userId);
+    const xpEarned = 10 + saved.pagesRead;
+
+    return {
+        session: {
+            id: saved.plId,
+            bookId: book.id,
+            startPage: saved.startPage,
+            pagesRead: saved.pagesRead,
+            currentPage: saved.currentPage,
+            minutesRead,
+            notes: input.notes ?? null,
+            xpEarned,
+            loggedAt: saved.loggedAt,
+            createdAt: saved.createdAt
+        },
+        xpEarned,
+        newStreak: stats.streakDays,
+        totalXp: stats.totalXp,
+        currentLevel: stats.currentLevel,
+        bookUpdated: {
+            ...book,
+            currentPage: saved.currentPage,
+            status: saved.newStatus === 'finished'
+                ? 'completed'
+                : 'reading',
+            updatedAt: saved.createdAt
+        },
+        isGoalNewlyMet:
+            stats.todayPagesRead >= dailyGoal.targetPages &&
+            stats.todayPagesRead - saved.pagesRead <
+                dailyGoal.targetPages
+    };
 }

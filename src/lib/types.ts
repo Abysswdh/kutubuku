@@ -161,6 +161,10 @@ export interface WeeklyPlanPreview {
 	estimatedPagesPerDay?: number;
 	targetFinishDate?: string;
 	predictedFinishDate?: string;
+	historyDays?: number;
+	remainingPages?: number;
+	remainingReadingDays?: number;
+	requiredPagesPerReadingDay?: number;
 	recommendedBookTitle: string;
 	rationale: string;
 	projectedWeeklyPages: number;
