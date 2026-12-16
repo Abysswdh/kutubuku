@@ -493,3 +493,95 @@ export async function completeUserOnboarding(input: {
 		`;
 	}
 }
+
+export async function updateAccountProfile(input: {
+	userId: string;
+	userName: string;
+	timezone: string;
+}): Promise<void> {
+	const cleanId = input.userId.trim();
+	const userName = input.userName.trim();
+	const timezone = input.timezone.trim() || 'Asia/Jakarta';
+
+	const sql = getDb();
+	if (!sql) {
+		const existing = mockUsers.get(cleanId);
+		if (existing) {
+			existing.userName = userName;
+			existing.timezone = timezone;
+		}
+		return;
+	}
+
+	await sql`
+		UPDATE app_user
+		SET username = ${userName},
+			timezone = ${timezone}
+		WHERE userid = ${cleanId}
+	`;
+}
+
+export async function getUserAuthMethod(userId: string): Promise<'google' | 'email'> {
+	const cleanId = userId.trim();
+	const sql = getDb();
+	if (!sql) {
+		const existing = mockUsers.get(cleanId);
+		return existing?.passwordHash.startsWith(OAUTH_PREFIX) ? 'google' : 'email';
+	}
+
+	const [row] = await sql`
+		SELECT passwordhash AS "passwordHash"
+		FROM app_user
+		WHERE userid = ${cleanId}
+		LIMIT 1
+	`;
+	return String(row?.passwordHash ?? '').startsWith(OAUTH_PREFIX) ? 'google' : 'email';
+}
+
+export async function changeUserPassword(input: {
+	userId: string;
+	currentPassword: string;
+	newPassword: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+	const cleanId = input.userId.trim();
+	if (input.newPassword.length < 6) {
+		return { ok: false, error: 'Kata sandi baru minimal 6 karakter.' };
+	}
+
+	const sql = getDb();
+	if (!sql) {
+		const existing = mockUsers.get(cleanId);
+		if (!existing) return { ok: false, error: 'Pengguna tidak ditemukan.' };
+		if (existing.passwordHash.startsWith(OAUTH_PREFIX)) {
+			return { ok: false, error: 'Akun Google tidak menggunakan kata sandi lokal.' };
+		}
+		if (!verifyPassword(input.currentPassword, existing.passwordHash)) {
+			return { ok: false, error: 'Kata sandi saat ini salah.' };
+		}
+		existing.passwordHash = hashPassword(input.newPassword);
+		return { ok: true };
+	}
+
+	const [row] = await sql`
+		SELECT passwordhash AS "passwordHash"
+		FROM app_user
+		WHERE userid = ${cleanId}
+		LIMIT 1
+	`;
+	if (!row) return { ok: false, error: 'Pengguna tidak ditemukan.' };
+	const stored = String(row.passwordHash ?? '');
+	if (stored.startsWith(OAUTH_PREFIX)) {
+		return { ok: false, error: 'Akun Google tidak menggunakan kata sandi lokal.' };
+	}
+	if (!verifyPassword(input.currentPassword, stored)) {
+		return { ok: false, error: 'Kata sandi saat ini salah.' };
+	}
+
+	const nextHash = hashPassword(input.newPassword);
+	await sql`
+		UPDATE app_user
+		SET passwordhash = ${nextHash}
+		WHERE userid = ${cleanId}
+	`;
+	return { ok: true };
+}

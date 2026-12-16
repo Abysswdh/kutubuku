@@ -1,3 +1,4 @@
+import { getDb } from '$lib/server/db';
 import {
 	fetchBooks,
 	fetchDailyGoal,
@@ -7,16 +8,39 @@ import {
 } from '$lib/server/repository';
 import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = async ({ locals }) => {
-	if (!locals.user) {
+export const load: LayoutServerLoad = async ({ locals, cookies }) => {
+	const rawAdminTab = cookies.get('kutubuku_admin_tab');
+	const adminDefaultTab =
+		rawAdminTab === 'catalog' || rawAdminTab === 'users' || rawAdminTab === 'badges'
+			? rawAdminTab
+			: 'queue';
+
+	if (!locals.user || locals.user.role === 'admin') {
+		let adminPendingCount = 0;
+		if (locals.user?.role === 'admin') {
+			const sql = getDb();
+			if (sql) {
+				try {
+					const [row] = await sql`
+						SELECT COUNT(*)::int AS cnt FROM book WHERE verificationstatus = 'pending'
+					`;
+					adminPendingCount = Number(row?.cnt ?? 0);
+				} catch {
+					adminPendingCount = 0;
+				}
+			}
+		}
+
 		return {
 			lang: locals.lang,
-			user: null,
+			user: locals.user,
 			stats: null,
 			dailyGoal: null,
 			weeklyPlan: null,
 			recentSessions: [],
-			books: []
+			books: [],
+			adminPendingCount,
+			adminDefaultTab
 		};
 	}
 
@@ -36,6 +60,8 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		dailyGoal,
 		weeklyPlan,
 		recentSessions,
-		books
+		books,
+		adminPendingCount: 0,
+		adminDefaultTab
 	};
 };

@@ -378,6 +378,125 @@ export async function fetchRecentSessions(limit = 5, userId = DEFAULT_USER_ID): 
 const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
+export interface ReadingPrediction {
+	remainingPages: number;
+	avgPagesPerDay: number | null;
+	pagesPerHour: number | null;
+	remainingMinutes: number | null;
+	estimatedDays: number | null;
+	predictedFinishDate: string | null;
+}
+
+/**
+ * Computes 14-day moving average reading prediction inline without requiring
+ * a custom stored PostgreSQL function in Supabase.
+ */
+export async function fetchReadingPrediction(
+	userBookId: string,
+	userId = DEFAULT_USER_ID
+): Promise<ReadingPrediction | null> {
+	const sql = getDb();
+	if (!sql) return null;
+
+	const cleanUserBookId = userBookId.trim();
+	try {
+		const [row] = await sql`
+			WITH today_ref AS (
+				SELECT (NOW() AT TIME ZONE 'Asia/Jakarta')::date AS today
+			),
+			book_data AS (
+				SELECT
+					ub.userbookid,
+					ub.status,
+					GREATEST(b.pagecount - ub.currentpage, 0)::int AS remaining
+				FROM user_book ub
+				JOIN book b ON ub.bookid = b.bookid
+				WHERE TRIM(ub.userbookid) = ${cleanUserBookId}
+				  AND ub.userid = ${userId}
+				LIMIT 1
+			),
+			first_reading AS (
+				SELECT MIN(pl.logdate) AS first_date
+				FROM progress_log pl
+				CROSS JOIN today_ref tr
+				WHERE TRIM(pl.userbookid) = ${cleanUserBookId}
+				  AND pl.logdate <= tr.today
+			),
+			reading_period AS (
+				SELECT
+					GREATEST(fr.first_date, tr.today - 13) AS period_start,
+					CASE
+						WHEN fr.first_date IS NULL THEN 0
+						ELSE LEAST(14, tr.today - fr.first_date + 1)
+					END AS observation_days,
+					tr.today
+				FROM first_reading fr
+				CROSS JOIN today_ref tr
+			),
+			reading_stats AS (
+				SELECT
+					COALESCE(SUM(pl.pagesread), 0) AS pages_read,
+					SUM(pl.pagesread) FILTER (WHERE pl.minutesread > 0) AS timed_pages,
+					SUM(pl.minutesread) FILTER (WHERE pl.minutesread > 0) AS total_minutes,
+					rp.observation_days,
+					rp.today
+				FROM reading_period rp
+				LEFT JOIN progress_log pl
+					ON TRIM(pl.userbookid) = ${cleanUserBookId}
+					AND pl.logdate BETWEEN rp.period_start AND rp.today
+				GROUP BY rp.observation_days, rp.today
+			),
+			prediction AS (
+				SELECT
+					bd.remaining,
+					bd.status,
+					rs.today,
+					rs.pages_read::numeric / NULLIF(rs.observation_days, 0) AS daily_pace,
+					rs.timed_pages::numeric / NULLIF(rs.total_minutes, 0) AS speed_per_minute
+				FROM book_data bd
+				CROSS JOIN reading_stats rs
+			)
+			SELECT
+				remaining AS remaining_pages,
+				ROUND(daily_pace, 2) AS avg_pages_per_day,
+				ROUND(speed_per_minute * 60, 2) AS pages_per_hour,
+				CASE
+					WHEN remaining = 0 THEN 0
+					WHEN speed_per_minute > 0 THEN CEIL(remaining / speed_per_minute)::int
+					ELSE NULL
+				END AS remaining_minutes,
+				CASE
+					WHEN remaining = 0 THEN 0
+					WHEN daily_pace > 0 AND status = 'reading' THEN CEIL(remaining / daily_pace)::int
+					ELSE NULL
+				END AS estimated_days,
+				TO_CHAR(
+					CASE
+						WHEN remaining > 0 AND daily_pace > 0 AND status = 'reading'
+							THEN today + CEIL(remaining / daily_pace)::int
+						ELSE NULL
+					END,
+					'YYYY-MM-DD'
+				) AS predicted_finish_date
+			FROM prediction
+		`;
+
+		if (!row) return null;
+
+		return {
+			remainingPages: Number(row.remaining_pages),
+			avgPagesPerDay: row.avg_pages_per_day === null ? null : Number(row.avg_pages_per_day),
+			pagesPerHour: row.pages_per_hour === null ? null : Number(row.pages_per_hour),
+			remainingMinutes: row.remaining_minutes === null ? null : Number(row.remaining_minutes),
+			estimatedDays: row.estimated_days === null ? null : Number(row.estimated_days),
+			predictedFinishDate: row.predicted_finish_date as string | null
+		};
+	} catch (err) {
+		console.warn('[kutubuku/db] Failed to compute reading prediction:', err);
+		return null;
+	}
+}
+
 export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyPlanPreview> {
 	const sql = getDb();
 	if (!sql) return mockGetWeeklyPlan();
@@ -386,11 +505,11 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 		const [sched] = await sql`
 			SELECT
 				rs.scheduleid AS "scheduleId",
+				ub.userbookid AS "userBookId",
 				b.bookid AS "bookId",
 				b.title AS "bookTitle",
 				rs.pagesperdaytarget AS "targetPagesPerDay",
-				pred.avg_pages_per_day AS "estimatedPagesPerDay",
-				pred.remaining_pages AS "remainingPages",
+				GREATEST(b.pagecount - ub.currentpage, 0)::int AS "remainingPages",
 				(
 					SELECT COUNT(*)::int
 					FROM generate_series(
@@ -422,15 +541,10 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 						(NOW() AT TIME ZONE 'Asia/Jakarta')::date - 13
 						AND (NOW() AT TIME ZONE 'Asia/Jakarta')::date
 				) AS "historyDays",
-				TO_CHAR(rs.targetfinishdate, 'YYYY-MM-DD') AS "targetFinishDate",
-				TO_CHAR(pred.predicted_finish_date, 'YYYY-MM-DD') AS "predictedFinishDate"
+				TO_CHAR(rs.targetfinishdate, 'YYYY-MM-DD') AS "targetFinishDate"
 			FROM reading_schedule rs
 			JOIN user_book ub ON ub.userbookid = rs.userbookid
 			JOIN book b ON b.bookid = ub.bookid
-			LEFT JOIN LATERAL
-				calculate_reading_prediction(
-					TRIM(ub.userbookid)
-				) pred ON TRUE
 			WHERE ub.userid = ${userId} AND rs.status = 'active'
 			ORDER BY rs.createdat DESC
 			LIMIT 1
@@ -447,38 +561,36 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 		}
 
 		const scheduleId = String(sched.scheduleId).trim();
-		const dayRows = await sql`
-			SELECT dayofweek AS "dayOfWeek"
-			FROM schedule_reading_day
-			WHERE scheduleid = ${scheduleId}
-			ORDER BY dayofweek ASC
-		`;
+		const userBookId = String(sched.userBookId).trim();
+		const [dayRows, pred] = await Promise.all([
+			sql`
+				SELECT dayofweek AS "dayOfWeek"
+				FROM schedule_reading_day
+				WHERE scheduleid = ${scheduleId}
+				ORDER BY dayofweek ASC
+			`,
+			fetchReadingPrediction(userBookId, userId)
+		]);
+
 		const activeDays =
 			dayRows.length > 0 ? dayRows.map((d) => Number(d.dayOfWeek)) : [1, 2, 3, 4, 5, 6, 7];
 		const targetPagesPerDay = Number(sched.targetPagesPerDay);
+		const remainingPages = pred?.remainingPages ?? Number(sched.remainingPages);
+		const remainingReadingDays = Number(sched.remainingReadingDays);
 
 		return {
 			scheduleId,
 			bookId: String(sched.bookId).trim(),
 			targetPagesPerDay,
-			estimatedPagesPerDay:
-				sched.estimatedPagesPerDay != null
-					? Number(sched.estimatedPagesPerDay)
-					: undefined,
+			estimatedPagesPerDay: pred?.avgPagesPerDay ?? undefined,
 			targetFinishDate: sched.targetFinishDate ?? undefined,
-			predictedFinishDate: sched.predictedFinishDate ?? undefined,
+			predictedFinishDate: pred?.predictedFinishDate ?? undefined,
 			historyDays: Number(sched.historyDays),
-			remainingPages: Number(sched.remainingPages),
-			remainingReadingDays:
-				Number(sched.remainingReadingDays),
-
+			remainingPages,
+			remainingReadingDays,
 			requiredPagesPerReadingDay:
-				Number(sched.remainingReadingDays) > 0
-				&& sched.remainingPages != null
-					? Math.ceil(
-						Number(sched.remainingPages) /
-						Number(sched.remainingReadingDays)
-					)
+				remainingReadingDays > 0
+					? Math.ceil(remainingPages / remainingReadingDays)
 					: undefined,
 			recommendedBookTitle: sched.bookTitle,
 			rationale: `Reading ${targetPagesPerDay} pages across ${activeDays.length} day${activeDays.length === 1 ? '' : 's'}/week for "${sched.bookTitle}".`,

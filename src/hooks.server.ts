@@ -43,11 +43,36 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (!isPublicGuestRoute) {
 			redirect(303, '/auth');
 		}
+	} else if (event.locals.user.role === 'admin') {
+		const isAdminRestrictedApi =
+			path.startsWith('/api/books') ||
+			path.startsWith('/api/sessions') ||
+			path.startsWith('/api/schedule') ||
+			path.startsWith('/api/sobat');
+		if (isAdminRestrictedApi) {
+			return json(
+				{ ok: false, error: 'Forbidden: Admin accounts cannot access reader endpoints' },
+				{ status: 403 }
+			);
+		}
+
+		const isAdminRedirectPage =
+			path === '/' ||
+			path.startsWith('/books') ||
+			path.startsWith('/planner') ||
+			path.startsWith('/sobat') ||
+			path.startsWith('/profile') ||
+			path === '/catalog' ||
+			path === '/onboarding' ||
+			path === '/auth';
+		if (isAdminRedirectPage) {
+			redirect(303, '/admin');
+		}
 	} else {
-		if (isAdminApiRoute && event.locals.user.role !== 'admin') {
+		if (isAdminApiRoute) {
 			return json({ ok: false, error: 'Forbidden: Admin access required' }, { status: 403 });
 		}
-		if (isAdminRoute && event.locals.user.role !== 'admin') {
+		if (isAdminRoute) {
 			redirect(303, '/');
 		}
 		if (

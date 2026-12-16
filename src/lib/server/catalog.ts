@@ -12,6 +12,8 @@ export interface CatalogBook {
 	pageCount: number;
 	verificationStatus: VerificationStatus;
 	onShelf: boolean;
+	shelfCount?: number;
+	submittedBy?: string | null;
 }
 
 export interface PublicProfileData {
@@ -346,7 +348,7 @@ export async function fetchAdminDashboard(): Promise<{
 			SELECT
 				(SELECT COUNT(*)::int FROM book WHERE verificationstatus = 'pending') AS "pendingBooks",
 				(SELECT COUNT(*)::int FROM book WHERE COALESCE(verificationstatus, 'verified') = 'verified') AS "verifiedBooks",
-				(SELECT COUNT(*)::int FROM app_user) AS "totalUsers",
+				(SELECT COUNT(*)::int FROM app_user WHERE COALESCE(role, 'user') <> 'admin') AS "totalUsers",
 				COALESCE((SELECT SUM(pagesread)::int FROM progress_log), 0) AS "totalPagesLogged"
 		`,
 		sql`
@@ -372,7 +374,14 @@ export async function fetchAdminDashboard(): Promise<{
 					 LIMIT 1),
 					NULLIF(b.description, ''),
 					'General'
-				) AS "genre"
+				) AS "genre",
+				(SELECT COUNT(*)::int FROM user_book ub WHERE ub.bookid = b.bookid) AS "shelfCount",
+				(SELECT u.username
+				 FROM user_book ub
+				 JOIN app_user u ON u.userid = ub.userid
+				 WHERE ub.bookid = b.bookid
+				 ORDER BY ub.addedat ASC
+				 LIMIT 1) AS "submittedBy"
 			FROM book b
 			LEFT JOIN publisher p ON p.publisherid = b.publisherid
 			ORDER BY
@@ -428,7 +437,9 @@ export async function fetchAdminDashboard(): Promise<{
 			isbn13: r.isbn13 ? String(r.isbn13).trim() : null,
 			pageCount: Number(r.pageCount),
 			verificationStatus: (r.verificationStatus as VerificationStatus) ?? 'verified',
-			onShelf: false
+			onShelf: false,
+			shelfCount: Number(r.shelfCount ?? 0),
+			submittedBy: r.submittedBy ?? null
 		})),
 		users: userRows.map((u) => ({
 			userId: String(u.userId).trim(),

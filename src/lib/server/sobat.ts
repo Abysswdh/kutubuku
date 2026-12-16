@@ -211,6 +211,7 @@ export async function fetchSobatLeaderboard(userId: string): Promise<SobatLeader
 			), 0) AS "booksFinished"
 		FROM app_user u
 		JOIN circle c ON c.userid = u.userid
+		WHERE COALESCE(u.role, 'user') <> 'admin'
 		ORDER BY "weeklyPages" DESC, "streakDays" DESC, "booksFinished" DESC, u.username ASC
 	`;
 
@@ -259,6 +260,7 @@ export async function fetchSobatDirectory(userId: string): Promise<SobatDirector
 			) AS "currentBookTitle"
 		FROM app_user u
 		WHERE u.userid <> ${cleanId}
+		  AND COALESCE(u.role, 'user') <> 'admin'
 		ORDER BY "isFollowing" DESC, u.currentstreak DESC, u.username ASC
 		LIMIT 50
 	`;
