@@ -5,8 +5,6 @@ import {
 	getBadges as mockGetBadges,
 	getBookById as mockGetBookById,
 	getBooks as mockGetBooks,
-	getBroUpdates as mockGetBroUpdates,
-	getCurrentlyReading as mockGetCurrentlyReading,
 	getDailyGoal as mockGetDailyGoal,
 	getReadingChallenge as mockGetReadingChallenge,
 	getRecentSessions as mockGetRecentSessions,
@@ -23,7 +21,6 @@ import type {
 	Badge,
 	Book,
 	BookStatus,
-	BroUpdate,
 	DailyGoal,
 	DropReason,
 	GenerateScheduleInput,
@@ -120,7 +117,7 @@ export async function fetchBooks(userId = DEFAULT_USER_ID): Promise<Book[]> {
 
 export async function fetchBookById(bookId: string, userId = DEFAULT_USER_ID): Promise<Book | undefined> {
 	const books = await fetchBooks(userId);
-	return books.find((b) => b.id === bookId || b.userBookId === bookId) ?? mockGetBookById(bookId);
+	return books.find((b) => b.id === bookId || b.userBookId === bookId) ?? (getDb() ? undefined : mockGetBookById(bookId));
 }
 
 export async function fetchCurrentlyReading(userId = DEFAULT_USER_ID): Promise<Book | undefined> {
@@ -199,11 +196,20 @@ export async function fetchDailyGoal(userId = DEFAULT_USER_ID): Promise<DailyGoa
 			ORDER BY rs.createdat DESC
 			LIMIT 1
 		`;
-		if (!sched) return mockGetDailyGoal();
+		const nowIso = new Date().toISOString();
+		if (!sched) {
+			return {
+				id: 'default',
+				targetPages: 20,
+				targetMinutes: null,
+				createdAt: nowIso,
+				updatedAt: nowIso
+			};
+		}
 		return {
 			id: String(sched.id).trim(),
 			targetPages: Number(sched.targetPages),
-			targetMinutes: 25,
+			targetMinutes: null,
 			createdAt: new Date(sched.createdAt).toISOString(),
 			updatedAt: new Date(sched.createdAt).toISOString()
 		};
@@ -231,7 +237,17 @@ export async function fetchReadingChallenge(userId = DEFAULT_USER_ID): Promise<R
 			ORDER BY rc.challengeyear DESC
 			LIMIT 1
 		`;
-		if (!row) return mockGetReadingChallenge();
+		if (!row) {
+			return {
+				challengeId: 'default',
+				userId,
+				challengeYear: new Date().getFullYear(),
+				targetBooks: 12,
+				targetPages: 3600,
+				completedBooks: 0,
+				completedPages: 0
+			};
+		}
 		return {
 			challengeId: String(row.challengeId).trim(),
 			userId: String(row.userId).trim(),
@@ -264,7 +280,7 @@ export async function fetchBadges(userId = DEFAULT_USER_ID): Promise<Badge[]> {
 			LEFT JOIN user_badge ub ON ub.badgeid = b.badgeid AND ub.userid = ${userId}
 			ORDER BY b.badgeid ASC
 		`;
-		if (rows.length === 0) return mockGetBadges();
+		if (rows.length === 0) return [];
 		return rows.map((r) => ({
 			id: String(r.id).trim(),
 			title: r.title,
@@ -553,10 +569,6 @@ export async function fetchWeekDays(userId = DEFAULT_USER_ID): Promise<WeekDayLo
 		console.warn('[kutubuku/db] Failed to fetch week days:', err);
 		return mockGetWeekDays();
 	}
-}
-
-export async function fetchBroUpdates(): Promise<BroUpdate[]> {
-	return mockGetBroUpdates();
 }
 
 // --- Server Mutations (writes to both Mock and DB if connected) ---

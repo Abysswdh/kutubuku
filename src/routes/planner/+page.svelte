@@ -25,13 +25,9 @@
 	let customDailyPages = $state(28);
 	let selectedDays = $state<number[]>([1, 2, 3, 4, 5, 6, 7]);
 	let daysInitialized = $state(false);
-	let geminiKey = $state(
-		typeof window !== 'undefined' ? localStorage.getItem('kutubuku_gemini_key') ?? '' : ''
-	);
 	let isGeneratingSchedule = $state(false);
 	let busyDayId = $state<string | null>(null);
 	let scheduleToast = $state<string | null>(null);
-	let aiRationaleNote = $state<string | null>(null);
 	let plannerError = $state<string | null>(null);
 
 	let showAddBook = $state(false);
@@ -96,29 +92,13 @@
 		plannerError = null;
 
 		try {
-			if (typeof window !== 'undefined') {
-				if (geminiKey.trim()) {
-					localStorage.setItem('kutubuku_gemini_key', geminiKey.trim());
-				} else {
-					localStorage.removeItem('kutubuku_gemini_key');
-				}
-			}
-
-			const targetBook = data.books.find((b) => b.id === selectedBookId) ?? data.books[0];
-			const remainingPages = targetBook
-				? Math.max(10, targetBook.totalPages - targetBook.currentPage)
-				: 150;
-
 			const res = await fetch('/api/schedule', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					bookId: selectedBookId,
 					targetPagesPerDay: Number(customDailyPages),
-					activeDaysOfWeek: selectedDays,
-					geminiApiKey: geminiKey.trim() || undefined,
-					bookTitle: targetBook?.title,
-					remainingPages
+					activeDaysOfWeek: selectedDays
 				})
 			});
 			const json = await res.json();
@@ -127,12 +107,9 @@
 				return;
 			}
 
-			aiRationaleNote = json.rationale ?? null;
 			await invalidateAll();
 			showScheduleGenerator = false;
-			scheduleToast = json.usedAi
-				? t(lang, '✨ Jadwal mingguan dibuat dengan Gemini AI!', '✨ Generated smart weekly schedule with Gemini AI!')
-				: t(lang, '📅 Jadwal baca & target harian tersimpan!', '📅 Weekly reading schedule & daily targets saved!');
+			scheduleToast = t(lang, '📅 Jadwal baca & target harian tersimpan!', '📅 Weekly reading schedule & daily targets saved!');
 		} finally {
 			isGeneratingSchedule = false;
 		}
@@ -270,7 +247,7 @@
 					{weeklyPlan.targetPagesPerDay} {t(lang, 'halaman per hari', 'pages per day')}
 				</h2>
 				<p class="mt-1 text-xs text-zinc-600 leading-relaxed">
-					{aiRationaleNote ?? weeklyPlan.rationale}
+					{weeklyPlan.rationale}
 				</p>
 			</div>
 
@@ -626,22 +603,6 @@
 							</button>
 						{/each}
 					</div>
-				</div>
-
-				<div>
-					<label for="gemini-key" class="block font-bold text-zinc-700">
-						{t(lang, 'Kunci API Google Gemini', 'Google Gemini API Key')}
-						<span class="font-normal text-zinc-400">
-							{t(lang, '(opsional BYOK — tersimpan di browser)', '(optional BYOK — saved in browser)')}
-						</span>
-					</label>
-					<input
-						id="gemini-key"
-						type="password"
-						placeholder={t(lang, 'AIzaSy... (kosongkan untuk jadwal otomatis)', 'AIzaSy... (leave blank for built-in math planner)')}
-						bind:value={geminiKey}
-						class="mt-1 h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-xs text-zinc-900"
-					/>
 				</div>
 
 				<button

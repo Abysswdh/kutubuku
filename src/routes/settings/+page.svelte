@@ -14,9 +14,6 @@
 	let targetPages = $state(3600);
 	let initialized = $state(false);
 
-	let geminiKey = $state(
-		typeof window !== 'undefined' ? (localStorage.getItem('kutubuku_gemini_key') ?? '') : ''
-	);
 	let savingProfile = $state(false);
 	let savingLang = $state(false);
 	let feedback = $state<string | null>(null);
@@ -91,17 +88,6 @@
 			feedback = t(lang, 'Pengaturan berhasil disimpan.', 'Settings saved.');
 		} finally {
 			savingProfile = false;
-		}
-	}
-
-	function saveGeminiKey() {
-		if (typeof window === 'undefined') return;
-		if (geminiKey.trim()) {
-			localStorage.setItem('kutubuku_gemini_key', geminiKey.trim());
-			feedback = t(lang, 'Kunci API Gemini disimpan di browser.', 'Gemini API key saved in browser.');
-		} else {
-			localStorage.removeItem('kutubuku_gemini_key');
-			feedback = t(lang, 'Kunci API Gemini dihapus.', 'Gemini API key removed.');
 		}
 	}
 </script>
@@ -260,33 +246,6 @@
 				: t(lang, 'Simpan Perubahan', 'Save Changes')}
 		</button>
 	</form>
-
-	<!-- BYOK Gemini Key -->
-	<section class="rounded-2xl border-2 border-zinc-200 bg-white p-5 space-y-3">
-		<div>
-			<h2 class="text-sm font-extrabold text-zinc-900">
-				{t(lang, 'Kunci API Google Gemini (Opsional)', 'Google Gemini API Key (Optional)')}
-			</h2>
-			<p class="text-xs font-medium text-zinc-400">
-				{t(lang, 'Disimpan di browser untuk fitur jadwal baca AI di halaman Jadwal.', 'Stored locally in your browser for AI schedule rationales.')}
-			</p>
-		</div>
-		<div class="flex gap-2">
-			<input
-				type="password"
-				bind:value={geminiKey}
-				placeholder="AIzaSy..."
-				class="flex-1 rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
-			/>
-			<button
-				type="button"
-				onclick={saveGeminiKey}
-				class="shrink-0 rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2 text-xs font-extrabold text-zinc-700 hover:border-accent hover:text-accent"
-			>
-				{t(lang, 'Simpan', 'Save')}
-			</button>
-		</div>
-	</section>
 
 	<!-- Account Actions -->
 	<section class="rounded-2xl border-2 border-zinc-200 bg-white p-5 flex items-center justify-between gap-3">
