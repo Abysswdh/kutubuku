@@ -104,7 +104,7 @@ export async function fetchSobatFeed(userId: string): Promise<SobatFeedItem[]> {
 				u.username,
 				('Finished reading "' || b.title || '"!') AS message,
 				NULL::text AS subtext,
-				'🏆' AS badge_emoji,
+				'trophy' AS badge_emoji,
 				COALESCE(ub.enddate::timestamp, ub.addedat) AS occurred_at
 			FROM user_book ub
 			JOIN circle c ON c.userid = ub.userid
@@ -120,7 +120,7 @@ export async function fetchSobatFeed(userId: string): Promise<SobatFeedItem[]> {
 				u.username,
 				('Read ' || pl.pagesread || ' pages of "' || b.title || '"') AS message,
 				pl.note AS subtext,
-				CASE WHEN pl.pagesread >= 40 THEN '🔥' ELSE '📖' END AS badge_emoji,
+				CASE WHEN pl.pagesread >= 40 THEN 'flame' ELSE 'book-open' END AS badge_emoji,
 				pl.createdat AS occurred_at
 			FROM progress_log pl
 			JOIN user_book ub ON ub.userbookid = pl.userbookid
@@ -136,7 +136,7 @@ export async function fetchSobatFeed(userId: string): Promise<SobatFeedItem[]> {
 				u.username,
 				('Unlocked the "' || bg.badgename || '" badge!') AS message,
 				bg.description AS subtext,
-				'⚡' AS badge_emoji,
+				'zap' AS badge_emoji,
 				ubg.awardedat AS occurred_at
 			FROM user_badge ubg
 			JOIN circle c ON c.userid = ubg.userid

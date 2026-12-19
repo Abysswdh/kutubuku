@@ -2,6 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
+	import Icon, { type IconName } from '$lib/components/Icon.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -24,6 +25,13 @@
 			(u) => u.userName.toLowerCase().includes(q) || u.userEmail.toLowerCase().includes(q)
 		);
 	});
+
+	function resolveActivityIcon(raw: string): { name: IconName; tone: string } {
+		if (raw === 'trophy') return { name: 'trophy', tone: 'bg-reward-subtle text-reward' };
+		if (raw === 'flame') return { name: 'flame', tone: 'bg-orange-50 text-orange-600' };
+		if (raw === 'zap') return { name: 'zap', tone: 'bg-amber-50 text-amber-600' };
+		return { name: 'book-open', tone: 'bg-accent-subtle text-accent' };
+	}
 
 	async function handleCelebrate(activityKey: string) {
 		if (busyKey) return;
@@ -54,31 +62,29 @@
 			busyKey = null;
 		}
 	}
-
-	function rankBadge(index: number): string {
-		if (index === 0) return '🥇';
-		if (index === 1) return '🥈';
-		if (index === 2) return '🥉';
-		return `#${index + 1}`;
-	}
 </script>
 
 <div class="space-y-5">
 	<!-- Header -->
 	<div class="flex items-center justify-between">
-		<h1 class="text-xl font-extrabold tracking-tight text-zinc-900">Sobat</h1>
+		<div>
+			<h1 class="text-xl font-extrabold tracking-tight text-zinc-900">Sobat</h1>
+			<p class="text-xs font-medium text-zinc-500">
+				{t(lang, 'Ikuti progres baca teman dan rayakan pencapaian mereka.', 'Follow reading buddies and cheer their milestones.')}
+			</p>
+		</div>
 		<span class="rounded-lg bg-accent-subtle px-2.5 py-1 text-xs font-extrabold text-accent-text">
 			{followingCount} {t(lang, 'mengikuti', 'following')}
 		</span>
 	</div>
 
 	<!-- 3-Tab Switcher -->
-	<div class="grid grid-cols-3 gap-1.5 rounded-2xl border-2 border-zinc-200 bg-white p-1.5 text-xs font-extrabold">
+	<div class="grid grid-cols-3 gap-1.5 rounded-2xl border border-zinc-200/90 bg-white p-1.5 text-xs font-extrabold shadow-xs">
 		<button
 			type="button"
 			onclick={() => (activeTab = 'feed')}
 			class="rounded-xl py-2 transition {activeTab === 'feed'
-				? 'bg-accent text-white'
+				? 'bg-accent text-white shadow-2xs'
 				: 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800'}"
 		>
 			{t(lang, 'Aktivitas', 'Feed')}
@@ -87,7 +93,7 @@
 			type="button"
 			onclick={() => (activeTab = 'leaderboard')}
 			class="rounded-xl py-2 transition {activeTab === 'leaderboard'
-				? 'bg-accent text-white'
+				? 'bg-accent text-white shadow-2xs'
 				: 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800'}"
 		>
 			{t(lang, 'Peringkat', 'Leaderboard')}
@@ -96,7 +102,7 @@
 			type="button"
 			onclick={() => (activeTab = 'find')}
 			class="rounded-xl py-2 transition {activeTab === 'find'
-				? 'bg-accent text-white'
+				? 'bg-accent text-white shadow-2xs'
 				: 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800'}"
 		>
 			{t(lang, 'Cari', 'Find')}
@@ -105,8 +111,10 @@
 
 	{#if activeTab === 'feed'}
 		{#if feed.length === 0}
-			<section class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-6 text-center space-y-3">
-				<div class="text-3xl" aria-hidden="true">📚</div>
+			<section class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-8 text-center space-y-3">
+				<div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-subtle text-accent">
+					<Icon name="users" class="h-6 w-6" />
+				</div>
 				<div class="space-y-1">
 					<h2 class="text-sm font-extrabold text-zinc-900">
 						{t(lang, 'Kabar sobat masih sepi', 'Your sobat feed is quiet')}
@@ -118,27 +126,29 @@
 				<button
 					type="button"
 					onclick={() => (activeTab = 'find')}
-					class="rounded-xl bg-accent px-4 py-2 text-xs font-extrabold text-white transition hover:bg-accent-hover"
+					class="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-accent-hover"
 				>
-					{t(lang, 'Cari Sobat →', 'Find Sobat →')}
+					<span>{t(lang, 'Cari Sobat', 'Find Sobat')}</span>
+					<Icon name="arrow-right" class="h-3.5 w-3.5" />
 				</button>
 			</section>
 		{:else}
 			<div class="space-y-3.5">
 				{#each feed as item (item.activityKey)}
-					<article class="rounded-2xl border-2 border-zinc-200 bg-white p-4">
+					{@const iconMeta = resolveActivityIcon(item.badgeEmoji)}
+					<article class="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs">
 						<div class="flex items-start justify-between gap-4">
-							<div class="space-y-2">
+							<div class="space-y-2 min-w-0">
 								<div class="flex items-center gap-3">
 									<div
-										class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black text-white"
+										class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black text-white shadow-2xs"
 										style="background-color: {item.avatarBg}"
 										aria-hidden="true"
 									>
 										{item.avatarInitials}
 									</div>
-									<div>
-										<h2 class="text-sm font-extrabold text-zinc-900 leading-tight">
+									<div class="min-w-0">
+										<h2 class="truncate text-sm font-extrabold text-zinc-900 leading-tight">
 											{item.userName}
 											{#if item.isSelf}
 												<span class="ml-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold text-zinc-500">
@@ -156,34 +166,26 @@
 								{/if}
 							</div>
 
-							<div
-								class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-zinc-50 text-3xl"
-								aria-hidden="true"
-							>
-								{item.badgeEmoji}
+							<div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl {iconMeta.tone}">
+								<Icon name={iconMeta.name} class="h-6 w-6" />
 							</div>
 						</div>
 
-						<div class="mt-4 flex items-center justify-between">
+						<div class="mt-4 flex items-center justify-between border-t border-zinc-100 pt-3">
 							<button
 								type="button"
 								disabled={busyKey === item.activityKey}
 								onclick={() => handleCelebrate(item.activityKey)}
-								class="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 px-3.5 py-1.5 text-xs font-extrabold tracking-wider uppercase transition-colors disabled:opacity-60 {item.hasCelebrated
+								class="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border-2 px-3.5 py-1.5 text-xs font-extrabold tracking-wide uppercase transition-colors disabled:opacity-60 {item.hasCelebrated
 									? 'border-accent/30 bg-accent-subtle text-accent'
-									: 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 active:translate-y-0.5'}"
+									: 'border-zinc-200 bg-white text-zinc-700 hover:border-accent/30 hover:bg-zinc-50 active:translate-y-0.5'}"
 							>
-								<span aria-hidden="true">🎉</span>
-								<span>{item.hasCelebrated ? t(lang, 'Dirayakan', 'Celebrated') : t(lang, 'Rayakan', 'Celebrate')}</span>
+								<Icon name="heart" class="h-3.5 w-3.5" filled={item.hasCelebrated} />
+								<span>{item.hasCelebrated ? t(lang, 'Diapresiasi', 'Cheered') : t(lang, 'Apresiasi', 'Cheer')}</span>
 							</button>
 
-							<div class="flex items-center gap-1.5 text-xs font-bold text-zinc-400">
-								<span
-									class="flex h-6 w-6 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-xs"
-									aria-hidden="true"
-								>
-									🎉
-								</span>
+							<div class="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-400">
+								<Icon name="heart" class="h-3.5 w-3.5 text-accent" filled={item.celebrations > 0} />
 								<span>{item.celebrations}</span>
 							</div>
 						</div>
@@ -211,13 +213,21 @@
 			<div class="space-y-2.5">
 				{#each leaderboard as row, i (row.userId)}
 					<div
-						class="flex items-center justify-between rounded-2xl border-2 p-3.5 {row.isSelf
+						class="flex items-center justify-between rounded-2xl border p-3.5 shadow-xs {row.isSelf
 							? 'border-accent/40 bg-accent-subtle/60'
-							: 'border-zinc-200 bg-white'}"
+							: 'border-zinc-200/90 bg-white'}"
 					>
 						<div class="flex items-center gap-3 min-w-0">
-							<div class="w-7 text-center text-sm font-black text-zinc-500">
-								{rankBadge(i)}
+							<div
+								class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black {i === 0
+									? 'bg-amber-400 text-amber-950'
+									: i === 1
+										? 'bg-zinc-300 text-zinc-800'
+										: i === 2
+											? 'bg-amber-700/20 text-amber-800'
+											: 'bg-zinc-100 text-zinc-500'}"
+							>
+								{i + 1}
 							</div>
 							<div
 								class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black text-white"
@@ -233,8 +243,15 @@
 										<span class="ml-1 text-[11px] font-bold text-accent">({t(lang, 'Kamu', 'You')})</span>
 									{/if}
 								</div>
-								<div class="text-xs font-semibold text-zinc-400">
-									🔥 {row.streakDays}{t(lang, 'h', 'd')} streak · 📚 {row.booksFinished} {t(lang, 'selesai', 'finished')}
+								<div class="flex items-center gap-2.5 text-xs font-semibold text-zinc-400">
+									<span class="inline-flex items-center gap-1">
+										<Icon name="flame" class="h-3.5 w-3.5 text-reward" />
+										{row.streakDays}{t(lang, 'h', 'd')}
+									</span>
+									<span class="inline-flex items-center gap-1">
+										<Icon name="book-open" class="h-3.5 w-3.5 text-accent" />
+										{row.booksFinished} {t(lang, 'selesai', 'finished')}
+									</span>
 								</div>
 							</div>
 						</div>
@@ -249,12 +266,17 @@
 		</section>
 	{:else}
 		<section class="space-y-3.5">
-			<input
-				type="search"
-				bind:value={searchQuery}
-				placeholder={t(lang, 'Cari sobat pakai nama atau email...', 'Search sobat by name or email...')}
-				class="w-full rounded-2xl border-2 border-zinc-200 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-900 focus:border-accent focus:outline-none"
-			/>
+			<div class="relative">
+				<span class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-zinc-400">
+					<Icon name="search" class="h-4 w-4" />
+				</span>
+				<input
+					type="search"
+					bind:value={searchQuery}
+					placeholder={t(lang, 'Cari sobat pakai nama atau email...', 'Search sobat by name or email...')}
+					class="w-full rounded-2xl border-2 border-zinc-200 bg-white py-2.5 pr-4 pl-10 text-sm font-semibold text-zinc-900 focus:border-accent focus:outline-none"
+				/>
+			</div>
 
 			{#if filteredDirectory.length === 0}
 				<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-6 text-center text-xs font-bold text-zinc-400">
@@ -263,7 +285,7 @@
 			{:else}
 				<div class="space-y-2.5">
 					{#each filteredDirectory as mate (mate.userId)}
-						<div class="flex items-center justify-between gap-3 rounded-2xl border-2 border-zinc-200 bg-white p-3.5">
+						<div class="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/90 bg-white p-3.5 shadow-xs">
 							<div class="flex items-center gap-3 min-w-0">
 								<div
 									class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black text-white"
@@ -274,8 +296,15 @@
 								</div>
 								<div class="min-w-0">
 									<div class="truncate text-sm font-extrabold text-zinc-900">{mate.userName}</div>
-									<div class="truncate text-xs font-semibold text-zinc-400">
-										🔥 {mate.streakDays}{t(lang, 'h', 'd')} · 📚 {mate.booksFinished} {t(lang, 'selesai', 'finished')}
+									<div class="flex items-center gap-2.5 text-xs font-semibold text-zinc-400">
+										<span class="inline-flex items-center gap-1">
+											<Icon name="flame" class="h-3.5 w-3.5 text-reward" />
+											{mate.streakDays}{t(lang, 'h', 'd')}
+										</span>
+										<span class="inline-flex items-center gap-1">
+											<Icon name="book-open" class="h-3.5 w-3.5 text-accent" />
+											{mate.booksFinished} {t(lang, 'selesai', 'finished')}
+										</span>
 									</div>
 									{#if mate.currentBookTitle}
 										<div class="truncate text-[11px] font-bold text-accent">
@@ -289,11 +318,12 @@
 								type="button"
 								disabled={busyKey === mate.userId}
 								onclick={() => handleFollow(mate.userId)}
-								class="shrink-0 rounded-xl border-2 px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-60 {mate.isFollowing
+								class="inline-flex shrink-0 items-center gap-1 rounded-xl border-2 px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-60 {mate.isFollowing
 									? 'border-accent/30 bg-accent-subtle text-accent hover:border-red-200 hover:bg-red-50 hover:text-red-600'
 									: 'border-accent bg-accent text-white hover:bg-accent-hover'}"
 							>
-								{mate.isFollowing ? t(lang, 'Mengikuti ✓', 'Following ✓') : t(lang, '+ Ikuti', '+ Follow')}
+								<Icon name={mate.isFollowing ? 'check' : 'plus'} class="h-3.5 w-3.5" />
+								<span>{mate.isFollowing ? t(lang, 'Mengikuti', 'Following') : t(lang, 'Ikuti', 'Follow')}</span>
 							</button>
 						</div>
 					{/each}

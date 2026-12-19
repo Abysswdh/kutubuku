@@ -3,7 +3,10 @@
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
 	import BookCover from '$lib/components/BookCover.svelte';
+	import GenreSelect from '$lib/components/GenreSelect.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 	import ProgressBar from '$lib/components/ProgressBar.svelte';
+	import ReadingTimer from '$lib/components/ReadingTimer.svelte';
 	import type { BookStatus, DropReason } from '$lib/types';
 	import type { PageProps } from './$types';
 	import { fade, fly } from 'svelte/transition';
@@ -11,18 +14,20 @@
 	let { data }: PageProps = $props();
 
 	let lang = $derived<Lang>(page.data.lang === 'en' ? 'en' : 'id');
+	let genres = $derived<string[]>(page.data.genres ?? []);
 	let book = $derived(data.book);
 	let sessions = $derived(data.sessions);
 
 	let pagesRead = $state(15);
-	let minutesRead = $state<number | ''>(20);
+	let durationHours = $state<number | ''>(0);
+	let durationMinutes = $state<number | ''>(20);
 	let notes = $state('');
 	let isSubmitting = $state(false);
 
 	let selectedStatus = $state<BookStatus>('reading');
 	let selectedDropReason = $state<DropReason>('too_many_books');
 	let isUpdatingStatus = $state(false);
-	let statusFeedback = $state<string | null>(null);
+	let statusFeedback = $state<{ ok: boolean; text: string } | null>(null);
 
 	let showEditForm = $state(false);
 	let editTitle = $state('');
@@ -50,9 +55,7 @@
 	});
 
 	let showAllSessions = $state(false);
-	let displayedSessions = $derived(
-		showAllSessions ? sessions : sessions.slice(0, 3)
-	);
+	let displayedSessions = $derived(showAllSessions ? sessions : sessions.slice(0, 3));
 
 	let xpMessage = $state<{
 		xp: number;
@@ -66,6 +69,30 @@
 	let progressPercent = $derived(
 		book.totalPages <= 0 ? 0 : Math.round((book.currentPage / book.totalPages) * 100)
 	);
+
+	let computedTotalMinutes = $derived.by(() => {
+		const h = Math.max(0, Math.floor(Number(durationHours) || 0));
+		const m = Math.max(0, Math.floor(Number(durationMinutes) || 0));
+		return h * 60 + m;
+	});
+
+	function formatMinutes(total: number): string {
+		const hrs = Math.floor(total / 60);
+		const mins = total % 60;
+		if (hrs > 0 && mins > 0) return lang === 'id' ? `${hrs}j ${mins}m` : `${hrs}h ${mins}m`;
+		if (hrs > 0) return lang === 'id' ? `${hrs} jam` : `${hrs} hr`;
+		return lang === 'id' ? `${mins} mnt` : `${mins} min`;
+	}
+
+	function setDurationPreset(totalMins: number) {
+		durationHours = Math.floor(totalMins / 60);
+		durationMinutes = totalMins % 60;
+	}
+
+	function handleApplyTimerDuration(hours: number, minutes: number) {
+		durationHours = hours;
+		durationMinutes = minutes;
+	}
 
 	function incrementPages(delta: number) {
 		pagesRead = Math.max(1, pagesRead + delta);
@@ -134,14 +161,13 @@
 			});
 			const json = await res.json();
 			if (!json.ok) {
-				statusFeedback = `⚠️ ${json.error}`;
+				statusFeedback = { ok: false, text: json.error ?? t(lang, 'Gagal memperbarui status.', 'Update failed.') };
 			} else {
 				await invalidateAll();
-				statusFeedback = t(
-					lang,
-					`Status rak diperbarui.`,
-					`Updated shelf status to "${selectedStatus.toUpperCase()}"`
-				);
+				statusFeedback = {
+					ok: true,
+					text: t(lang, 'Status rak diperbarui.', `Updated shelf status to "${selectedStatus.toUpperCase()}"`)
+				};
 			}
 		} finally {
 			isUpdatingStatus = false;
@@ -155,13 +181,14 @@
 		isSubmitting = true;
 
 		try {
+			const totalMins = computedTotalMinutes;
 			const res = await fetch('/api/sessions', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					bookId: book.id,
 					pagesRead: Number(pagesRead),
-					minutesRead: minutesRead === '' ? undefined : Number(minutesRead),
+					minutesRead: totalMins > 0 ? totalMins : undefined,
 					notes: notes.trim() || undefined
 				})
 			});
@@ -195,55 +222,43 @@
 	<div class="flex items-center justify-between">
 		<a
 			href="/"
-			class="flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl text-xs font-semibold text-zinc-600 transition-colors hover:text-zinc-900 focus:outline-hidden"
+			class="flex min-h-[40px] items-center gap-1.5 rounded-xl px-1 text-xs font-extrabold text-zinc-600 transition-colors hover:text-zinc-900 focus:outline-hidden"
 			aria-label={t(lang, 'Kembali ke Jurnal', 'Back to dashboard')}
 		>
-			<svg
-				class="h-4 w-4"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2.5"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true"
-			>
-				<line x1="19" y1="12" x2="5" y2="12" />
-				<polyline points="12 19 5 12 12 5" />
-			</svg>
+			<Icon name="arrow-left" class="h-4 w-4" />
 			<span>{t(lang, 'Kembali', 'Dashboard')}</span>
 		</a>
 
-		<div class="flex items-center gap-2">
-			<button
-				type="button"
-				onclick={() => {
-					showEditForm = !showEditForm;
-					confirmDelete = false;
-				}}
-				class="rounded-xl border-2 border-zinc-200 bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50"
-			>
-				{showEditForm ? t(lang, 'Batal Edit', 'Cancel Edit') : '✏️ Edit'}
-			</button>
-		</div>
+		<button
+			type="button"
+			onclick={() => {
+				showEditForm = !showEditForm;
+				confirmDelete = false;
+			}}
+			class="inline-flex items-center gap-1.5 rounded-xl border-2 border-zinc-200 bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50"
+		>
+			<Icon name={showEditForm ? 'x' : 'pencil'} class="h-3.5 w-3.5" />
+			<span>{showEditForm ? t(lang, 'Batal Edit', 'Cancel Edit') : 'Edit'}</span>
+		</button>
 	</div>
 
 	{#if showEditForm}
 		<form
 			onsubmit={handleSaveEdit}
-			class="rounded-2xl border-2 border-accent/30 bg-white p-5 space-y-3.5"
+			class="rounded-2xl border-2 border-accent/30 bg-white p-5 shadow-sm space-y-3.5"
 		>
 			<h2 class="text-sm font-extrabold text-zinc-900">
 				{t(lang, 'Edit Detail Buku', 'Edit Book Details')}
 			</h2>
 
 			{#if editError}
-				<div class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
-					{editError}
+				<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+					<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
+					<span>{editError}</span>
 				</div>
 			{/if}
 
-			<div class="space-y-2.5">
+			<div class="space-y-3">
 				<label class="block space-y-1">
 					<span class="text-xs font-extrabold text-zinc-600">{t(lang, 'Judul', 'Title')}</span>
 					<input
@@ -254,7 +269,7 @@
 					/>
 				</label>
 
-				<div class="grid grid-cols-2 gap-2.5">
+				<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 					<label class="block space-y-1">
 						<span class="text-xs font-extrabold text-zinc-600">{t(lang, 'Penulis', 'Author')}</span>
 						<input
@@ -263,14 +278,10 @@
 							class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
 						/>
 					</label>
-					<label class="block space-y-1">
-						<span class="text-xs font-extrabold text-zinc-600">Genre</span>
-						<input
-							type="text"
-							bind:value={editGenre}
-							class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
-						/>
-					</label>
+					<div class="space-y-1">
+						<label for="edit-book-genre" class="block text-xs font-extrabold text-zinc-600">Genre</label>
+						<GenreSelect id="edit-book-genre" bind:value={editGenre} {genres} {lang} />
+					</div>
 				</div>
 
 				<div class="grid grid-cols-2 gap-2.5">
@@ -297,14 +308,15 @@
 				</div>
 			</div>
 
-			<div class="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100">
+			<div class="flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
 				{#if !confirmDelete}
 					<button
 						type="button"
 						onclick={() => (confirmDelete = true)}
-						class="rounded-xl border-2 border-red-200 bg-red-50 px-3.5 py-2 text-xs font-extrabold text-red-600 hover:bg-red-100"
+						class="inline-flex items-center gap-1.5 rounded-xl border-2 border-red-200 bg-red-50 px-3.5 py-2 text-xs font-extrabold text-red-600 hover:bg-red-100"
 					>
-						{t(lang, 'Hapus dari Rak', 'Remove from Shelf')}
+						<Icon name="trash" class="h-3.5 w-3.5" />
+						<span>{t(lang, 'Hapus dari Rak', 'Remove from Shelf')}</span>
 					</button>
 				{:else}
 					<div class="flex items-center gap-1.5">
@@ -339,29 +351,29 @@
 
 	<!-- Book Header Card -->
 	<header
-		class="overflow-hidden rounded-3xl border border-zinc-200/80 bg-white p-5 shadow-xs"
+		class="overflow-hidden rounded-3xl border border-zinc-200/90 bg-white p-5 shadow-xs"
 		aria-labelledby="book-title"
 	>
 		<div class="flex items-start gap-4">
-			<BookCover
-				title={book.title}
-				author={book.author}
-				genre={book.genre}
-				size="md"
-			/>
+			<BookCover title={book.title} author={book.author} genre={book.genre} size="md" />
 
 			<div class="flex min-w-0 flex-1 flex-col justify-between self-stretch">
 				<div>
-					<span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">
-						{book.genre || t(lang, 'Umum', 'Reading')} {book.userBookId ? `• ${book.userBookId}` : ''}
-					</span>
-					<h1 id="book-title" class="mt-0.5 text-lg font-black tracking-tight text-zinc-900 truncate">
+					<div class="flex flex-wrap items-center gap-1.5">
+						<span class="rounded-md bg-accent-subtle px-2 py-0.5 text-[10px] font-extrabold text-accent-text uppercase">
+							{book.genre || t(lang, 'Umum', 'General')}
+						</span>
+						{#if book.userBookId}
+							<span class="text-[11px] font-bold text-zinc-400">{book.userBookId}</span>
+						{/if}
+					</div>
+					<h1 id="book-title" class="mt-1 text-lg font-black tracking-tight text-zinc-900 truncate">
 						{book.title}
 					</h1>
-					<p class="text-xs text-zinc-500 truncate">
+					<p class="text-xs font-medium text-zinc-500 truncate">
 						{book.author}
 						{#if book.publisher}
-							• {book.publisher}
+							· {book.publisher}
 						{/if}
 					</p>
 				</div>
@@ -372,7 +384,7 @@
 						max={book.totalPages}
 						sublabel="{t(lang, `Halaman ${book.currentPage} dari ${book.totalPages}`, `Page ${book.currentPage} of ${book.totalPages}`)} ({progressPercent}%)"
 						showPercentage={true}
-						heightClass="h-2"
+						heightClass="h-2.5"
 					/>
 				</div>
 			</div>
@@ -412,14 +424,17 @@
 				<button
 					type="submit"
 					disabled={isUpdatingStatus}
-					class="h-9 rounded-xl border border-zinc-200 bg-white px-3.5 font-extrabold text-zinc-700 transition-colors hover:bg-zinc-50"
+					class="h-9 rounded-xl border border-zinc-200 bg-white px-3.5 font-extrabold text-zinc-700 transition-colors hover:border-accent hover:text-accent"
 				>
 					{isUpdatingStatus ? t(lang, 'Menyimpan...', 'Saving...') : t(lang, 'Perbarui Status', 'Update Status')}
 				</button>
 			</div>
 
 			{#if statusFeedback}
-				<p class="text-[11px] font-bold text-accent">{statusFeedback}</p>
+				<p class="flex items-center gap-1.5 text-[11px] font-bold {statusFeedback.ok ? 'text-accent' : 'text-red-600'}">
+					<Icon name={statusFeedback.ok ? 'check-circle' : 'alert-triangle'} class="h-3.5 w-3.5 shrink-0" />
+					<span>{statusFeedback.text}</span>
+				</p>
 			{/if}
 		</form>
 	</header>
@@ -434,21 +449,17 @@
 			class="flex items-center justify-between rounded-2xl border border-reward-muted bg-reward-subtle px-4 py-3 text-reward shadow-xs"
 		>
 			<div class="flex items-center gap-3">
-				<div
-					class="flex h-8 w-8 items-center justify-center rounded-xl bg-reward text-white shadow-2xs"
-				>
-					<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-						<polyline points="20 6 9 17 4 12" />
-					</svg>
+				<div class="flex h-8 w-8 items-center justify-center rounded-xl bg-reward text-white shadow-2xs">
+					<Icon name="check" class="h-4 w-4" strokeWidth={2.6} />
 				</div>
 				<div>
 					<p class="text-xs font-black text-reward-text">
 						+{xpMessage.xp} XP {t(lang, 'Didapat!', 'Earned!')}
 					</p>
 					<p class="text-[11px] text-zinc-600">
-						{t(lang, `Tercatat ${xpMessage.pages} halaman • Streak ${xpMessage.streak} hari`, `Logged ${xpMessage.pages} pages • Streak maintained at ${xpMessage.streak} days`)}
+						{t(lang, `Tercatat ${xpMessage.pages} halaman · Streak ${xpMessage.streak} hari`, `Logged ${xpMessage.pages} pages · Streak at ${xpMessage.streak} days`)}
 						{#if xpMessage.isGoalMet}
-							<span class="font-bold text-reward-text">• {t(lang, 'Target harian tercapai!', 'Daily goal completed!')}</span>
+							<span class="font-bold text-reward-text">· {t(lang, 'Target harian tercapai!', 'Daily goal completed!')}</span>
 						{/if}
 					</p>
 				</div>
@@ -457,166 +468,39 @@
 			<button
 				type="button"
 				onclick={() => (xpMessage = null)}
-				class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-reward-text hover:opacity-70"
+				class="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-reward-text hover:opacity-70"
 				aria-label={t(lang, 'Tutup notifikasi', 'Dismiss notification')}
 			>
-				<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-					<line x1="18" y1="6" x2="6" y2="18" />
-					<line x1="6" y1="6" x2="18" y2="18" />
-				</svg>
+				<Icon name="x" class="h-4 w-4" />
 			</button>
 		</div>
 	{/if}
 
-<!-- Smart Reading Prediction -->
-<section class="rounded-3xl border border-teal-200 bg-white p-6 shadow-xs">
+	<!-- Live Reading Stopwatch + Target Duration -->
+	<ReadingTimer bookId={book.id} {lang} onApplyDuration={handleApplyTimerDuration} />
 
-    <h2 class="text-base font-bold text-teal-700">
-        ✨ {t(lang, 'Prediksi Membaca', 'Reading Prediction')}
-    </h2>
-
-    <p class="mt-1 text-xs text-zinc-500">
-        {t(lang,
-            'Estimasi berdasarkan histori membaca selama maksimal 14 hari terakhir.',
-            'Estimation based on up to 14 days of reading history.')}
-    </p>
-
-    {#if data.prediction}
-        {@const prediction = data.prediction}
-
-        <div class="mt-4 grid grid-cols-2 gap-3">
-
-            <!-- Remaining Pages -->
-            <div class="rounded-xl bg-zinc-50 p-3">
-                <p class="text-xs text-zinc-500">
-                    {t(lang, 'Sisa Halaman', 'Remaining Pages')}
-                </p>
-                <p class="mt-1 text-xl font-bold text-teal-700">
-                    {prediction.remainingPages}
-                </p>
-                <p class="text-xs text-zinc-400">
-                    {t(lang, 'halaman', 'pages')}
-                </p>
-            </div>
-
-            <!-- Reading Pace -->
-            <div class="rounded-xl bg-zinc-50 p-3">
-                <p class="text-xs text-zinc-500">
-                    {t(lang, 'Rata-rata Membaca', 'Reading Pace')}
-                </p>
-                <p class="mt-1 text-xl font-bold text-teal-700">
-                    {prediction.avgPagesPerDay?.toFixed(1) ?? '—'}
-                </p>
-                <p class="text-xs text-zinc-400">
-                    {t(lang, 'halaman/hari', 'pages/day')}
-                </p>
-            </div>
-
-            <!-- Reading Speed -->
-            <div class="rounded-xl bg-zinc-50 p-3">
-                <p class="text-xs text-zinc-500">
-                    {t(lang, 'Kecepatan Membaca', 'Reading Speed')}
-                </p>
-                <p class="mt-1 text-xl font-bold text-teal-700">
-                    {prediction.pagesPerHour?.toFixed(1) ?? '—'}
-                </p>
-                <p class="text-xs text-zinc-400">
-                    {t(lang, 'halaman/jam', 'pages/hour')}
-                </p>
-            </div>
-
-            <!-- Remaining Reading Time -->
-            <div class="rounded-xl bg-zinc-50 p-3">
-                <p class="text-xs text-zinc-500">
-                    {t(lang, 'Sisa Waktu Membaca', 'Remaining Reading Time')}
-                </p>
-                <p class="mt-1 text-xl font-bold text-teal-700">
-                    {#if prediction.remainingMinutes !== null}
-                        {Math.floor(prediction.remainingMinutes / 60)}j
-                        {prediction.remainingMinutes % 60}m
-                    {:else}
-                        —
-                    {/if}
-                </p>
-                <p class="text-xs text-zinc-400">
-                    {t(lang, 'waktu efektif', 'effective reading time')}
-                </p>
-            </div>
-
-        </div>
-
-        <!-- Predicted Finish Date -->
-        <div class="mt-4 rounded-xl bg-teal-50 p-4">
-
-            <p class="text-xs font-semibold text-teal-700">
-                📅 {t(lang, 'Prediksi Tanggal Selesai', 'Predicted Finish Date')}
-            </p>
-
-            {#if prediction.remainingPages === 0}
-                <p class="mt-1 text-lg font-bold text-teal-800">
-                    {t(lang, 'Buku sudah selesai!', 'Book completed!')}
-                </p>
-
-            {:else if prediction.predictedFinishDate}
-                <p class="mt-1 text-xl font-bold text-teal-800">
-                    {new Date(
-                        prediction.predictedFinishDate + 'T00:00:00Z'
-                    ).toLocaleDateString(
-                        lang === 'id' ? 'id-ID' : 'en-US',
-                        {
-                            day: 'numeric',
-                            month: 'long',
-                            year: 'numeric',
-                            timeZone: 'UTC'
-                        }
-                    )}
-                </p>
-
-                <p class="mt-1 text-xs text-teal-600">
-                    {t(lang,
-                        `Diperkirakan selesai dalam ${prediction.estimatedDays} hari.`,
-                        `Estimated to finish in ${prediction.estimatedDays} days.`)}
-                </p>
-
-            {:else}
-                <p class="mt-2 text-sm text-zinc-600">
-                    {t(lang,
-                        'Prediksi belum tersedia. Catat sesi membaca dan pastikan buku berstatus sedang dibaca.',
-                        'Prediction unavailable. Log reading sessions and make sure the book is currently being read.')}
-                </p>
-            {/if}
-
-        </div>
-
-    {:else}
-        <div class="mt-4 rounded-xl bg-zinc-50 p-4">
-            <p class="text-sm text-zinc-500">
-                {t(lang,
-                    'Data prediksi belum tersedia.',
-                    'Prediction data is not available yet.')}
-            </p>
-        </div>
-    {/if}
-
-</section>
-
-	<!-- Log Session Form -->
+	<!-- Log Session Form (with 2-Box Jam / Menit Duration) -->
 	<section
 		aria-labelledby="log-form-title"
-		class="rounded-3xl border border-zinc-200/80 bg-white p-6 shadow-xs"
+		class="rounded-3xl border border-zinc-200/90 bg-white p-6 shadow-xs"
 	>
-		<div class="mb-5">
-			<h2 id="log-form-title" class="text-base font-bold tracking-tight text-zinc-900">
-				{t(lang, 'Catat Sesi Baca', 'Log Reading Session')}
-			</h2>
-			<p class="text-xs text-zinc-500 mt-0.5">
-				{t(lang, 'Catat halaman yang dibaca hari ini untuk dapat XP dan menjaga streakmu.', 'Track pages read today to gain XP and maintain your streak.')}
-			</p>
+		<div class="mb-5 flex items-center gap-2.5">
+			<span class="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+				<Icon name="book-open" class="h-4 w-4" />
+			</span>
+			<div>
+				<h2 id="log-form-title" class="text-base font-extrabold tracking-tight text-zinc-900">
+					{t(lang, 'Catat Sesi Baca', 'Log Reading Session')}
+				</h2>
+				<p class="text-xs text-zinc-500">
+					{t(lang, 'Catat halaman dan durasi hari ini untuk dapat XP dan menjaga streak.', 'Track pages and duration today to gain XP and maintain your streak.')}
+				</p>
+			</div>
 		</div>
 
 		<form onsubmit={handleSaveSession} class="space-y-5">
 			<div>
-				<label for="pages-read" class="block text-xs font-bold text-zinc-700">
+				<label for="pages-read" class="block text-xs font-extrabold text-zinc-700">
 					{t(lang, 'Halaman Dibaca', 'Pages Read')}
 				</label>
 
@@ -625,7 +509,7 @@
 						type="button"
 						onclick={() => incrementPages(-1)}
 						disabled={pagesRead <= 1}
-						class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-base font-bold text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-40"
+						class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border-2 border-zinc-200 bg-zinc-50 text-base font-bold text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-40"
 						aria-label={t(lang, 'Kurangi 1 halaman', 'Decrease pages read by 1')}
 					>
 						−
@@ -639,14 +523,14 @@
 							max={book.totalPages - book.currentPage || 500}
 							bind:value={pagesRead}
 							required
-							class="h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-center text-lg font-bold text-zinc-900 focus:border-accent focus:outline-hidden"
+							class="h-11 w-full rounded-xl border-2 border-zinc-200 bg-white px-3 text-center text-lg font-extrabold text-zinc-900 focus:border-accent focus:outline-hidden"
 						/>
 					</div>
 
 					<button
 						type="button"
 						onclick={() => incrementPages(1)}
-						class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-base font-bold text-zinc-700 transition-colors hover:bg-zinc-100"
+						class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border-2 border-zinc-200 bg-zinc-50 text-base font-bold text-zinc-700 transition-colors hover:bg-zinc-100"
 						aria-label={t(lang, 'Tambah 1 halaman', 'Increase pages read by 1')}
 					>
 						+
@@ -654,12 +538,12 @@
 				</div>
 
 				<div class="mt-2.5 flex items-center gap-2">
-					<span class="text-xs text-zinc-400">{t(lang, 'Tambah cepat:', 'Quick add:')}</span>
+					<span class="text-xs font-semibold text-zinc-400">{t(lang, 'Tambah cepat:', 'Quick add:')}</span>
 					{#each [5, 10, 20] as preset}
 						<button
 							type="button"
 							onclick={() => incrementPages(preset)}
-							class="flex min-h-[36px] items-center rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-100"
+							class="flex min-h-[34px] items-center rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-xs font-bold text-zinc-700 transition-colors hover:border-accent/40 hover:bg-accent-subtle hover:text-accent-text"
 						>
 							+{preset}
 						</button>
@@ -667,54 +551,221 @@
 				</div>
 			</div>
 
-			<div>
-				<label for="minutes-read" class="block text-xs font-bold text-zinc-700">
-					{t(lang, 'Durasi (menit)', 'Minutes Spent')} <span class="font-normal text-zinc-400">({t(lang, 'opsional', 'optional')})</span>
-				</label>
-				<input
-					id="minutes-read"
-					type="number"
-					min="1"
-					placeholder={t(lang, 'mis. 25', 'e.g. 25')}
-					bind:value={minutesRead}
-					class="mt-1.5 h-11 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-accent focus:outline-hidden"
-				/>
+			<!-- Split Duration: Jam & Menit -->
+			<div class="space-y-2">
+				<div class="flex items-center justify-between">
+					<span class="text-xs font-extrabold text-zinc-700">
+						{t(lang, 'Durasi Membaca', 'Reading Duration')}
+						<span class="font-normal text-zinc-400">({t(lang, 'opsional', 'optional')})</span>
+					</span>
+					{#if computedTotalMinutes > 0}
+						<span class="inline-flex items-center gap-1 rounded-md bg-accent-subtle px-2 py-0.5 text-[11px] font-extrabold text-accent-text">
+							<Icon name="clock" class="h-3 w-3" />
+							{formatMinutes(computedTotalMinutes)}
+						</span>
+					{/if}
+				</div>
+
+				<div class="grid grid-cols-2 gap-3">
+					<label class="relative block">
+						<span class="mb-1 block text-[11px] font-bold text-zinc-500">
+							{t(lang, 'Jam', 'Hours')}
+						</span>
+						<div class="relative flex items-center">
+							<input
+								id="duration-hours"
+								type="number"
+								min="0"
+								max="24"
+								placeholder="0"
+								bind:value={durationHours}
+								class="h-11 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 pr-12 pl-3.5 text-sm font-extrabold text-zinc-900 focus:border-accent focus:bg-white focus:outline-hidden"
+							/>
+							<span class="pointer-events-none absolute right-3.5 text-xs font-bold text-zinc-400">
+								{t(lang, 'jam', 'hr')}
+							</span>
+						</div>
+					</label>
+
+					<label class="relative block">
+						<span class="mb-1 block text-[11px] font-bold text-zinc-500">
+							{t(lang, 'Menit', 'Minutes')}
+						</span>
+						<div class="relative flex items-center">
+							<input
+								id="duration-minutes"
+								type="number"
+								min="0"
+								max="59"
+								placeholder="20"
+								bind:value={durationMinutes}
+								class="h-11 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 pr-14 pl-3.5 text-sm font-extrabold text-zinc-900 focus:border-accent focus:bg-white focus:outline-hidden"
+							/>
+							<span class="pointer-events-none absolute right-3.5 text-xs font-bold text-zinc-400">
+								{t(lang, 'mnt', 'min')}
+							</span>
+						</div>
+					</label>
+				</div>
+
+				<div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+					<span class="text-xs font-semibold text-zinc-400">{t(lang, 'Preset:', 'Presets:')}</span>
+					{#each [
+						{ mins: 15, label: '15m' },
+						{ mins: 30, label: '30m' },
+						{ mins: 45, label: '45m' },
+						{ mins: 60, label: lang === 'id' ? '1 jam' : '1 hr' },
+						{ mins: 90, label: lang === 'id' ? '1j 30m' : '1h 30m' }
+					] as p (p.mins)}
+						<button
+							type="button"
+							onclick={() => setDurationPreset(p.mins)}
+							class="rounded-lg border px-2.5 py-1 text-[11px] font-bold transition {computedTotalMinutes === p.mins
+								? 'border-accent bg-accent-subtle text-accent-text'
+								: 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100'}"
+						>
+							{p.label}
+						</button>
+					{/each}
+				</div>
 			</div>
 
 			<div>
-				<label for="session-notes" class="block text-xs font-bold text-zinc-700">
-					{t(lang, 'Catatan & Kutipan', 'Notes & Takeaways')} <span class="font-normal text-zinc-400">({t(lang, 'opsional', 'optional')})</span>
+				<label for="session-notes" class="block text-xs font-extrabold text-zinc-700">
+					{t(lang, 'Catatan & Kutipan', 'Notes & Takeaways')}
+					<span class="font-normal text-zinc-400">({t(lang, 'opsional', 'optional')})</span>
 				</label>
 				<textarea
 					id="session-notes"
 					rows="2"
 					placeholder={t(lang, 'Poin penting atau kutipan yang berkesan?', 'What stood out or what quote resonated?')}
 					bind:value={notes}
-					class="mt-1.5 w-full resize-none rounded-xl border border-zinc-200 bg-white p-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-accent focus:outline-hidden"
+					class="mt-1.5 w-full resize-none rounded-xl border-2 border-zinc-200 bg-zinc-50 p-3 text-xs font-medium text-zinc-900 placeholder:text-zinc-400 focus:border-accent focus:bg-white focus:outline-hidden"
 				></textarea>
 			</div>
 
 			<button
 				type="submit"
 				disabled={isSubmitting}
-				class="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 py-3 text-sm font-bold text-white shadow-xs transition-colors hover:bg-accent-hover active:bg-accent-text disabled:opacity-50"
+				class="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 py-3 text-sm font-extrabold text-white shadow-xs transition-colors hover:bg-accent-hover active:translate-y-px disabled:opacity-50"
 			>
 				{#if isSubmitting}
 					<span class="text-xs">{t(lang, 'Menyimpan sesi...', 'Saving session...')}</span>
 				{:else}
-					<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-						<polyline points="20 6 9 17 4 12" />
-					</svg>
-					{t(lang, 'Simpan Sesi', 'Save Session')}
+					<Icon name="check" class="h-4 w-4" strokeWidth={2.5} />
+					<span>{t(lang, 'Simpan Sesi', 'Save Session')}</span>
 				{/if}
 			</button>
 		</form>
 	</section>
 
+	<!-- Reading Prediction -->
+	<section class="rounded-3xl border border-teal-200/80 bg-white p-6 shadow-xs">
+		<div class="flex items-center gap-2.5">
+			<span class="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+				<Icon name="trending-up" class="h-4 w-4" />
+			</span>
+			<div>
+				<h2 class="text-base font-extrabold text-zinc-900">
+					{t(lang, 'Prediksi Membaca', 'Reading Prediction')}
+				</h2>
+				<p class="text-xs text-zinc-500">
+					{t(
+						lang,
+						'Estimasi berdasarkan histori membaca selama maksimal 14 hari terakhir.',
+						'Estimation based on up to 14 days of reading history.'
+					)}
+				</p>
+			</div>
+		</div>
+
+		{#if data.prediction}
+			{@const prediction = data.prediction}
+
+			<div class="mt-4 grid grid-cols-2 gap-3">
+				<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5">
+					<p class="text-[11px] font-bold text-zinc-500">{t(lang, 'Sisa Halaman', 'Remaining Pages')}</p>
+					<p class="mt-1 text-xl font-black text-teal-700">{prediction.remainingPages}</p>
+					<p class="text-[11px] font-medium text-zinc-400">{t(lang, 'halaman', 'pages')}</p>
+				</div>
+
+				<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5">
+					<p class="text-[11px] font-bold text-zinc-500">{t(lang, 'Rata-rata Membaca', 'Reading Pace')}</p>
+					<p class="mt-1 text-xl font-black text-teal-700">{prediction.avgPagesPerDay?.toFixed(1) ?? '—'}</p>
+					<p class="text-[11px] font-medium text-zinc-400">{t(lang, 'halaman/hari', 'pages/day')}</p>
+				</div>
+
+				<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5">
+					<p class="text-[11px] font-bold text-zinc-500">{t(lang, 'Kecepatan Membaca', 'Reading Speed')}</p>
+					<p class="mt-1 text-xl font-black text-teal-700">{prediction.pagesPerHour?.toFixed(1) ?? '—'}</p>
+					<p class="text-[11px] font-medium text-zinc-400">{t(lang, 'halaman/jam', 'pages/hour')}</p>
+				</div>
+
+				<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5">
+					<p class="text-[11px] font-bold text-zinc-500">{t(lang, 'Sisa Waktu Membaca', 'Remaining Time')}</p>
+					<p class="mt-1 text-xl font-black text-teal-700">
+						{#if prediction.remainingMinutes !== null}
+							{formatMinutes(prediction.remainingMinutes)}
+						{:else}
+							—
+						{/if}
+					</p>
+					<p class="text-[11px] font-medium text-zinc-400">{t(lang, 'waktu efektif', 'effective reading time')}</p>
+				</div>
+			</div>
+
+			<div class="mt-4 rounded-2xl border border-teal-100 bg-teal-50/80 p-4">
+				<p class="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-800">
+					<Icon name="calendar" class="h-3.5 w-3.5" />
+					<span>{t(lang, 'Prediksi Tanggal Selesai', 'Predicted Finish Date')}</span>
+				</p>
+
+				{#if prediction.remainingPages === 0}
+					<p class="mt-1 text-lg font-black text-teal-900">
+						{t(lang, 'Buku sudah selesai!', 'Book completed!')}
+					</p>
+				{:else if prediction.predictedFinishDate}
+					<p class="mt-1 text-xl font-black text-teal-900">
+						{new Date(prediction.predictedFinishDate + 'T00:00:00Z').toLocaleDateString(
+							lang === 'id' ? 'id-ID' : 'en-US',
+							{
+								day: 'numeric',
+								month: 'long',
+								year: 'numeric',
+								timeZone: 'UTC'
+							}
+						)}
+					</p>
+					<p class="mt-1 text-xs font-medium text-teal-700">
+						{t(
+							lang,
+							`Diperkirakan selesai dalam ${prediction.estimatedDays} hari.`,
+							`Estimated to finish in ${prediction.estimatedDays} days.`
+						)}
+					</p>
+				{:else}
+					<p class="mt-2 text-xs font-medium text-zinc-600">
+						{t(
+							lang,
+							'Prediksi belum tersedia. Catat sesi membaca dan pastikan buku berstatus sedang dibaca.',
+							'Prediction unavailable. Log reading sessions and make sure the book is currently being read.'
+						)}
+					</p>
+				{/if}
+			</div>
+		{:else}
+			<div class="mt-4 rounded-2xl bg-zinc-50 p-4">
+				<p class="text-xs font-medium text-zinc-500">
+					{t(lang, 'Data prediksi belum tersedia.', 'Prediction data is not available yet.')}
+				</p>
+			</div>
+		{/if}
+	</section>
+
 	<!-- Recent Sessions for this Book -->
 	<section aria-labelledby="history-heading" class="space-y-3">
 		<div class="flex items-center justify-between px-1">
-			<h2 id="history-heading" class="text-xs font-bold tracking-wider text-zinc-700 uppercase">
+			<h2 id="history-heading" class="text-xs font-extrabold tracking-wider text-zinc-500 uppercase">
 				{t(lang, 'Sesi Terbaru', 'Recent Sessions')} ({sessions.length})
 			</h2>
 
@@ -722,7 +773,7 @@
 				<button
 					type="button"
 					onclick={() => (showAllSessions = !showAllSessions)}
-					class="text-xs font-semibold text-accent hover:underline"
+					class="text-xs font-bold text-accent hover:underline"
 				>
 					{showAllSessions
 						? t(lang, 'Tampilkan 3 terbaru', 'Show 3 recent')
@@ -732,18 +783,16 @@
 		</div>
 
 		{#if sessions.length === 0}
-			<div
-				class="rounded-2xl border border-dashed border-zinc-200 bg-white p-6 text-center text-xs text-zinc-500"
-			>
+			<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-6 text-center text-xs font-medium text-zinc-500">
 				{t(lang, 'Belum ada sesi baca untuk buku ini.', 'No reading sessions recorded for this book yet.')}
 			</div>
 		{:else}
 			<ul class="space-y-2.5" role="list">
 				{#each displayedSessions as session (session.id)}
-					<li class="rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-xs">
-						<div class="flex items-center justify-between">
-							<div class="flex items-center gap-2">
-								<span class="text-sm font-bold text-zinc-900">
+					<li class="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs">
+						<div class="flex items-center justify-between gap-2">
+							<div class="flex flex-wrap items-center gap-2">
+								<span class="text-sm font-extrabold text-zinc-900">
 									+{session.pagesRead} {t(lang, 'halaman', 'pages')}
 								</span>
 								{#if session.startPage !== undefined && session.currentPage !== undefined}
@@ -752,14 +801,15 @@
 									</span>
 								{/if}
 								{#if session.minutesRead}
-									<span class="text-xs text-zinc-400">· {session.minutesRead} {t(lang, 'mnt', 'min')}</span>
+									<span class="inline-flex items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-bold text-zinc-500">
+										<Icon name="clock" class="h-3 w-3" />
+										{formatMinutes(session.minutesRead)}
+									</span>
 								{/if}
 							</div>
 
-							<div class="flex items-center gap-2">
-								<span
-									class="rounded-md bg-reward-subtle px-2 py-0.5 text-[10px] font-bold text-reward border border-reward-muted"
-								>
+							<div class="flex shrink-0 items-center gap-2">
+								<span class="rounded-md border border-reward-muted bg-reward-subtle px-2 py-0.5 text-[10px] font-extrabold text-reward">
 									+{session.xpEarned} XP
 								</span>
 								<time datetime={session.loggedAt} class="text-xs font-medium text-zinc-400">
@@ -769,7 +819,7 @@
 						</div>
 
 						{#if session.notes}
-							<p class="mt-2 text-xs text-zinc-600 leading-relaxed border-t border-zinc-100 pt-2">
+							<p class="mt-2 border-t border-zinc-100 pt-2 text-xs leading-relaxed text-zinc-600">
 								“{session.notes}”
 							</p>
 						{/if}

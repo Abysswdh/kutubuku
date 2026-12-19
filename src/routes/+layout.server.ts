@@ -1,3 +1,4 @@
+import { fetchGenreNames } from '$lib/server/catalog';
 import { getDb } from '$lib/server/db';
 import {
 	fetchBooks,
@@ -14,6 +15,8 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 		rawAdminTab === 'catalog' || rawAdminTab === 'users' || rawAdminTab === 'badges'
 			? rawAdminTab
 			: 'queue';
+
+	const genres = await fetchGenreNames();
 
 	if (!locals.user || locals.user.role === 'admin') {
 		let adminPendingCount = 0;
@@ -39,6 +42,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 			weeklyPlan: null,
 			recentSessions: [],
 			books: [],
+			genres,
 			adminPendingCount,
 			adminDefaultTab
 		};
@@ -61,6 +65,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 		weeklyPlan,
 		recentSessions,
 		books,
+		genres,
 		adminPendingCount: 0,
 		adminDefaultTab
 	};

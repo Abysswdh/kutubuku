@@ -48,12 +48,17 @@ export const handle: Handle = async ({ event, resolve }) => {
 			path.startsWith('/api/books') ||
 			path.startsWith('/api/sessions') ||
 			path.startsWith('/api/schedule') ||
-			path.startsWith('/api/sobat');
+			path.startsWith('/api/sobat') ||
+			path.startsWith('/api/settings');
 		if (isAdminRestrictedApi) {
 			return json(
 				{ ok: false, error: 'Forbidden: Admin accounts cannot access reader endpoints' },
 				{ status: 403 }
 			);
+		}
+
+		if (path === '/settings' || path.startsWith('/settings/')) {
+			redirect(303, '/admin/settings');
 		}
 
 		const isAdminRedirectPage =

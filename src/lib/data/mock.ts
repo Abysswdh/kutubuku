@@ -299,7 +299,7 @@ let broUpdates: BroUpdate[] = [
 		avatarInitials: 'AW',
 		timeAgo: '2 hours',
 		message: 'Finished reading Deep Work cover to cover!',
-		badgeEmoji: '🏆',
+		badgeEmoji: 'trophy',
 		celebrations: 2,
 		hasCelebrated: true
 	},
@@ -310,7 +310,7 @@ let broUpdates: BroUpdate[] = [
 		avatarInitials: 'YK',
 		timeAgo: '1 day',
 		message: 'Read more than 50 pages in a single day!',
-		badgeEmoji: '📚',
+		badgeEmoji: 'book-open',
 		celebrations: 1,
 		hasCelebrated: false
 	},
@@ -321,7 +321,7 @@ let broUpdates: BroUpdate[] = [
 		avatarInitials: 'AN',
 		timeAgo: '1 day',
 		message: 'Reached Level 5 in the Bookworm League!',
-		badgeEmoji: '⚡',
+		badgeEmoji: 'zap',
 		celebrations: 3,
 		hasCelebrated: false
 	},
@@ -332,7 +332,7 @@ let broUpdates: BroUpdate[] = [
 		avatarInitials: 'RH',
 		timeAgo: '3 days',
 		message: 'Completed a 30-day reading streak!',
-		badgeEmoji: '🔥',
+		badgeEmoji: 'flame',
 		celebrations: 4,
 		hasCelebrated: false
 	}

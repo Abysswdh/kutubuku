@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
+	import Icon from '$lib/components/Icon.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -78,7 +79,7 @@
 		{#if step === 1}
 			<div class="space-y-1">
 				<h1 class="text-xl font-black tracking-tight text-zinc-900">
-					{t(lang, 'Selamat datang di Kutubuku! 👋', 'Welcome to Kutubuku! 👋')}
+					{t(lang, 'Selamat datang di Kutubuku', 'Welcome to Kutubuku')}
 				</h1>
 				<p class="text-xs font-semibold text-zinc-500">
 					{t(lang, 'Sesuaikan rak bacamu agar membaca terasa lebih ringan dan konsisten.', 'Let’s personalize your reading shelf so you finish more books without overwhelm.')}
@@ -137,9 +138,14 @@
 			</button>
 		{:else}
 			<div class="space-y-1">
-				<h1 class="text-xl font-black tracking-tight text-zinc-900">
-					{t(lang, `Tentukan target baca ${data.currentYear} 🏆`, `Set your ${data.currentYear} reading goal 🏆`)}
-				</h1>
+				<div class="flex items-center gap-2">
+					<span class="flex h-8 w-8 items-center justify-center rounded-xl bg-reward-subtle text-reward">
+						<Icon name="trophy" class="h-4 w-4" />
+					</span>
+					<h1 class="text-xl font-black tracking-tight text-zinc-900">
+						{t(lang, `Target baca ${data.currentYear}`, `${data.currentYear} reading goal`)}
+					</h1>
+				</div>
 				<p class="text-xs font-semibold text-zinc-500">
 					{t(lang, 'Pilih ritme yang realistis — kamu bisa mengubahnya kapan saja nanti.', 'Pick a pace that feels realistic—you can always adjust it later.')}
 				</p>
@@ -243,11 +249,16 @@
 				<button
 					type="submit"
 					disabled={submitting}
-					class="flex-1 rounded-xl bg-accent px-4 py-3 text-sm font-extrabold text-white transition hover:bg-accent-hover disabled:opacity-60"
+					class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-3 text-sm font-extrabold text-white shadow-xs transition hover:bg-accent-hover disabled:opacity-60"
 				>
-					{submitting
-						? t(lang, 'Menyiapkan rak...', 'Setting up shelf...')
-						: t(lang, 'Selesai & Mulai 🚀', 'Finish Setup 🚀')}
+					<span>
+						{submitting
+							? t(lang, 'Menyiapkan rak...', 'Setting up shelf...')
+							: t(lang, 'Selesai & Mulai', 'Finish Setup')}
+					</span>
+					{#if !submitting}
+						<Icon name="arrow-right" class="h-4 w-4" />
+					{/if}
 				</button>
 			</div>
 		{/if}

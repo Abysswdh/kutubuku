@@ -3,7 +3,9 @@
 	import type { LayoutProps } from './$types';
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
+	import AdminNav from '$lib/components/AdminNav.svelte';
 	import BottomNav from '$lib/components/BottomNav.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 
 	let { data, children }: LayoutProps = $props();
 
@@ -18,7 +20,11 @@
 </script>
 
 <svelte:head>
-	<title>{t(lang, 'Kutubuku — Jurnal Baca Harian', 'Kutubuku — Gamified Book Journal')}</title>
+	<title>
+		{isAdminUser
+			? t(lang, 'Kutubuku Admin — Panel Moderator', 'Kutubuku Admin — Moderator Console')
+			: t(lang, 'Kutubuku — Jurnal Baca Harian', 'Kutubuku — Gamified Book Journal')}
+	</title>
 	<meta
 		name="description"
 		content={t(
@@ -30,7 +36,9 @@
 </svelte:head>
 
 <div
-	class="min-h-dvh bg-zinc-50 text-zinc-900 antialiased selection:bg-accent-muted selection:text-accent-text"
+	class="min-h-dvh antialiased selection:bg-accent-muted selection:text-accent-text {isAdminUser
+		? 'bg-slate-50 text-slate-900'
+		: 'bg-[#f6f8f7] text-zinc-900'}"
 >
 	{#if isAuthOrOnboarding}
 		<main class="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-4 py-10">
@@ -38,36 +46,35 @@
 		</main>
 	{:else if isGuestView}
 		<!-- Public Guest Top Bar -->
-		<header class="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/90 backdrop-blur-xs">
-			<div class="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
+		<header class="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/90 backdrop-blur-sm">
+			<div class="mx-auto flex max-w-4xl items-center justify-between px-4 py-3">
 				<a href="/" aria-label="Kutubuku" class="flex items-center">
 					<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="h-8 w-auto" />
 				</a>
-				<div class="flex items-center gap-2.5 text-xs font-extrabold">
+				<div class="flex items-center gap-2 text-xs font-extrabold">
 					<a
 						href="/catalog"
-						class="rounded-xl px-3 py-2 text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900"
+						class="rounded-xl px-3.5 py-2 text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900"
 					>
 						{t(lang, 'Katalog', 'Catalog')}
 					</a>
 					<a
 						href="/auth"
-						class="rounded-xl bg-accent px-3.5 py-2 text-white transition hover:bg-accent-hover"
+						class="rounded-xl bg-accent px-4 py-2 text-white shadow-xs transition hover:bg-accent-hover"
 					>
 						{t(lang, 'Masuk', 'Sign In')}
 					</a>
 				</div>
 			</div>
 		</header>
-		<main class="mx-auto w-full max-w-3xl px-4 py-8">
+		<main class="mx-auto w-full max-w-4xl px-4 py-8">
 			{@render children()}
 		</main>
-	{:else}
-		<!-- Responsive Navigation: Left Sidebar (Desktop), Icon Rail (Tablet/Kindle), Bottom Bar (Phone) -->
-		<BottomNav
+	{:else if isAdminUser}
+		<!-- Completely Separate Dark-Slate Admin Backoffice Shell -->
+		<AdminNav
 			currentPath={page.url.pathname}
 			currentSearch={page.url.search}
-			isAdmin={isAdminUser}
 			pendingCount={data.adminPendingCount ?? 0}
 			defaultAdminTab={data.adminDefaultTab ?? 'queue'}
 			userName={data.user?.userName ?? ''}
@@ -75,72 +82,81 @@
 			{lang}
 		/>
 
-		<!-- Main Content Wrapper offset by sidebar width on md/lg screens -->
-		<div class="md:pl-20 lg:pl-60">
-			{#if isAdminUser}
-				<!-- Mobile-only slim header (desktop uses sidebar directly, zero doubled top bar) -->
-				<header class="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/90 backdrop-blur-xs md:hidden">
-					<div class="flex items-center justify-between gap-3 px-4 py-2.5 text-xs font-extrabold">
-						<div class="flex items-center gap-2">
-							<a href="/admin" aria-label="Kutubuku Admin" class="flex items-center">
-								<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="h-7 w-auto" />
-							</a>
-							<span class="rounded-md bg-reward-subtle px-1.5 py-0.5 text-[10px] font-extrabold text-reward-text uppercase">
-								Admin
-							</span>
-						</div>
-						<form method="POST" action="/auth/logout">
-							<button
-								type="submit"
-								class="rounded-xl border-2 border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-extrabold text-zinc-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-							>
-								{t(lang, 'Keluar', 'Sign Out')}
-							</button>
-						</form>
+		<div class="md:pl-20 lg:pl-64">
+			<!-- Mobile-only slim dark-slate header -->
+			<header class="sticky top-0 z-30 border-b border-slate-800 bg-slate-900 text-white md:hidden">
+				<div class="flex items-center justify-between gap-3 px-4 py-2.5 text-xs font-extrabold">
+					<div class="flex items-center gap-2">
+						<a href="/admin" aria-label="Kutubuku Admin" class="flex items-center">
+							<img src="/brand/logo-full-white.svg" alt="Kutubuku" class="h-6 w-auto" />
+						</a>
+						<span class="rounded-md border border-teal-400/30 bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-teal-300 uppercase">
+							Admin
+						</span>
 					</div>
-				</header>
+					<form method="POST" action="/auth/logout">
+						<button
+							type="submit"
+							class="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-[11px] font-extrabold text-slate-200 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300"
+						>
+							<Icon name="log-out" class="h-3.5 w-3.5" />
+							<span>{t(lang, 'Keluar', 'Sign Out')}</span>
+						</button>
+					</form>
+				</div>
+			</header>
 
-				<main class="mx-auto w-full max-w-5xl px-4 pt-5 pb-28 md:px-8 md:py-8">
-					{@render children()}
-				</main>
-			{:else}
-				<!-- Top Status Bar -->
-				{#if stats && dailyGoal}
-					<header class="border-b border-zinc-200/80 bg-white/90 backdrop-blur-xs sticky top-0 z-30">
-						<div class="mx-auto flex max-w-xl items-center justify-between px-4 py-2.5 text-xs font-extrabold">
-							<!-- Brand on mobile only (since sidebar is hidden on mobile) -->
-							<a href="/" aria-label="Kutubuku" class="flex items-center md:hidden">
-								<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="h-7 w-auto" />
-							</a>
+			<main class="mx-auto w-full max-w-5xl px-4 pt-5 pb-28 md:px-8 md:py-8">
+				{@render children()}
+			</main>
+		</div>
+	{:else}
+		<!-- Reader App Shell -->
+		<BottomNav currentPath={page.url.pathname} {lang} />
 
-							<div class="flex flex-1 items-center justify-end gap-5 md:justify-between">
-								<!-- Streak -->
-								<div class="flex items-center gap-1.5 text-reward" title={t(lang, 'Streak baca saat ini', 'Current reading streak')}>
-									<span class="text-sm" aria-hidden="true">🔥</span>
-									<span>{stats.streakDays}</span>
-								</div>
+		<div class="md:pl-20 lg:pl-60">
+			{#if stats && dailyGoal}
+				<header class="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/90 backdrop-blur-sm">
+					<div class="mx-auto flex max-w-xl items-center justify-between gap-3 px-4 py-2.5 text-xs font-extrabold">
+						<a href="/" aria-label="Kutubuku" class="flex items-center md:hidden">
+							<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="h-7 w-auto" />
+						</a>
 
-								<!-- Total XP -->
-								<div class="flex items-center gap-1.5 text-accent" title={t(lang, 'Total XP terkumpul', 'Total XP earned')}>
-									<span class="text-sm" aria-hidden="true">⚡</span>
-									<span>{stats.totalXp} XP</span>
-								</div>
+						<div class="flex flex-1 items-center justify-end gap-2 sm:gap-3 md:justify-between">
+							<!-- Streak Pill -->
+							<div
+								class="inline-flex items-center gap-1.5 rounded-full border border-reward-muted/80 bg-reward-subtle px-2.5 py-1 text-reward-text"
+								title={t(lang, 'Streak baca saat ini', 'Current reading streak')}
+							>
+								<Icon name="flame" class="h-3.5 w-3.5 text-reward animate-flame" filled />
+								<span>{stats.streakDays}</span>
+							</div>
 
-								<!-- Daily Pages Progress -->
-								<div class="flex items-center gap-1.5 text-zinc-700" title={t(lang, 'Target halaman hari ini', "Today's reading goal")}>
-									<span class="text-sm" aria-hidden="true">📖</span>
-									<span>{stats.todayPagesRead}/{dailyGoal.targetPages} {t(lang, 'hlm', 'p')}</span>
-								</div>
+							<!-- XP Pill -->
+							<div
+								class="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent-subtle px-2.5 py-1 text-accent-text"
+								title={t(lang, 'Total XP terkumpul', 'Total XP earned')}
+							>
+								<Icon name="zap" class="h-3.5 w-3.5 text-accent" filled />
+								<span>{stats.totalXp} XP</span>
+							</div>
+
+							<!-- Daily Pages Pill -->
+							<div
+								class="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-zinc-700"
+								title={t(lang, 'Target halaman hari ini', "Today's reading goal")}
+							>
+								<Icon name="book-open" class="h-3.5 w-3.5 text-zinc-500" />
+								<span>{stats.todayPagesRead}/{dailyGoal.targetPages} {t(lang, 'hlm', 'p')}</span>
 							</div>
 						</div>
-					</header>
-				{/if}
-
-				<!-- Centered Single-Column Content -->
-				<main class="mx-auto w-full max-w-xl px-4 pt-5 pb-28 md:pt-8 md:pb-12">
-					{@render children()}
-				</main>
+					</div>
+				</header>
 			{/if}
+
+			<main class="mx-auto w-full max-w-xl px-4 pt-5 pb-28 md:pt-8 md:pb-12">
+				{@render children()}
+			</main>
 		</div>
 	{/if}
 </div>

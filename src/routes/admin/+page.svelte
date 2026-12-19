@@ -3,6 +3,8 @@
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
 	import type { AdminBadgeRow, CatalogBook, VerificationStatus } from '$lib/server/catalog';
+	import GenreSelect from '$lib/components/GenreSelect.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -10,6 +12,7 @@
 	type AdminTab = 'queue' | 'catalog' | 'users' | 'badges';
 
 	let lang = $derived<Lang>(page.data.lang === 'en' ? 'en' : 'id');
+	let genres = $derived<string[]>(page.data.genres ?? []);
 	let activeTab = $derived.by<AdminTab>(() => {
 		const param = page.url.searchParams.get('tab');
 		if (param === 'queue' || param === 'catalog' || param === 'users' || param === 'badges') {
@@ -397,13 +400,15 @@
 	</div>
 
 	{#if feedback}
-		<div class="rounded-xl border border-accent/30 bg-accent-subtle px-4 py-2.5 text-xs font-bold text-accent-text">
-			✓ {feedback}
+		<div class="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs font-bold text-teal-800">
+			<Icon name="check-circle" class="h-4 w-4 shrink-0 text-teal-600" />
+			<span>{feedback}</span>
 		</div>
 	{/if}
 	{#if errorMsg}
-		<div class="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700">
-			⚠️ {errorMsg}
+		<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700">
+			<Icon name="alert-triangle" class="h-4 w-4 shrink-0 text-red-600" />
+			<span>{errorMsg}</span>
 		</div>
 	{/if}
 
@@ -438,12 +443,14 @@
 		</div>
 
 		{#if pendingBooks.length === 0}
-			<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-10 text-center space-y-2">
-				<div class="text-3xl" aria-hidden="true">✅</div>
-				<p class="text-sm font-extrabold text-zinc-800">
+			<div class="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-10 text-center space-y-2.5">
+				<div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-teal-600">
+					<Icon name="check-circle" class="h-6 w-6" />
+				</div>
+				<p class="text-sm font-extrabold text-slate-800">
 					{t(lang, 'Antrean moderasi bersih!', 'Moderation queue is clear!')}
 				</p>
-				<p class="text-xs font-medium text-zinc-400">
+				<p class="text-xs font-medium text-slate-400">
 					{t(lang, 'Buku kiriman pengguna akan muncul di sini untuk diverifikasi, diedit, atau dihapus.', 'User-submitted books will appear here for you to verify, edit, or delete.')}
 				</p>
 			</div>
@@ -483,12 +490,15 @@
 							</div>
 
 							{#if dupes.length > 0}
-								<div class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-800">
-									⚠️ {t(
-										lang,
-										`Kemungkinan duplikat judul dengan: ${dupes.join(', ')}`,
-										`Possible duplicate title with: ${dupes.join(', ')}`
-									)}
+								<div class="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-800">
+									<Icon name="alert-triangle" class="h-3.5 w-3.5 shrink-0 text-amber-600" />
+									<span>
+										{t(
+											lang,
+											`Kemungkinan duplikat judul dengan: ${dupes.join(', ')}`,
+											`Possible duplicate title with: ${dupes.join(', ')}`
+										)}
+									</span>
 								</div>
 							{/if}
 
@@ -497,7 +507,7 @@
 									<input type="text" bind:value={editTitle} placeholder={t(lang, 'Judul', 'Title')} class="col-span-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
 									<input type="text" bind:value={editAuthor} placeholder={t(lang, 'Penulis', 'Author')} class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
 									<input type="text" bind:value={editPublisher} placeholder={t(lang, 'Penerbit', 'Publisher')} class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
-									<input type="text" bind:value={editGenre} placeholder="Genre" class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
+									<GenreSelect bind:value={editGenre} {genres} {lang} />
 									<input type="number" min="1" bind:value={editPages} placeholder={t(lang, 'Halaman', 'Pages')} class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
 									<input type="text" bind:value={editIsbn} placeholder={t(lang, 'ISBN-13 (13 digit, opsional)', 'ISBN-13 (13 digits, optional)')} class="col-span-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
 								</div>
@@ -509,9 +519,10 @@
 								type="button"
 								disabled={busyId === book.bookId}
 								onclick={() => moderate(book.bookId, 'verified', editingBookId === book.bookId)}
-								class="flex-1 rounded-xl bg-accent py-2 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
+								class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent py-2 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
 							>
-								✓ {t(lang, 'Setujui & Verifikasi', 'Approve & Verify')}
+								<Icon name="check" class="h-3.5 w-3.5" strokeWidth={2.5} />
+								<span>{t(lang, 'Setujui & Verifikasi', 'Approve & Verify')}</span>
 							</button>
 							<button
 								type="button"
@@ -671,9 +682,10 @@
 												<button
 													type="button"
 													onclick={() => (confirmDeleteId = null)}
-													class="rounded-lg border border-zinc-200 px-2 py-1 text-[11px] font-bold text-zinc-500"
+													aria-label={t(lang, 'Batal', 'Cancel')}
+													class="rounded-lg border border-zinc-200 p-1 text-zinc-500 hover:bg-zinc-50"
 												>
-													✕
+													<Icon name="x" class="h-3.5 w-3.5" />
 												</button>
 											{:else}
 												<button
@@ -694,7 +706,7 @@
 												<input type="text" bind:value={editTitle} placeholder={t(lang, 'Judul', 'Title')} class="col-span-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
 												<input type="text" bind:value={editAuthor} placeholder={t(lang, 'Penulis', 'Author')} class="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
 												<input type="text" bind:value={editPublisher} placeholder={t(lang, 'Penerbit', 'Publisher')} class="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
-												<input type="text" bind:value={editGenre} placeholder="Genre" class="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
+												<GenreSelect bind:value={editGenre} {genres} inputClass="bg-white" {lang} />
 												<input type="number" min="1" bind:value={editPages} placeholder={t(lang, 'Halaman', 'Pages')} class="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
 												<input type="text" bind:value={editIsbn} placeholder={t(lang, 'ISBN-13 (13 digit, opsional)', 'ISBN-13 (13 digits, optional)')} class="col-span-4 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
 												<button
@@ -779,9 +791,10 @@
 										<button
 											type="button"
 											onclick={() => (confirmDeleteId = null)}
-											class="rounded-xl border border-zinc-200 px-2 py-1.5 text-xs font-bold text-zinc-500"
+											aria-label={t(lang, 'Batal', 'Cancel')}
+											class="rounded-xl border border-zinc-200 p-1.5 text-zinc-500"
 										>
-											✕
+											<Icon name="x" class="h-3.5 w-3.5" />
 										</button>
 									{:else}
 										<button
@@ -800,7 +813,7 @@
 									<input type="text" bind:value={editTitle} placeholder={t(lang, 'Judul', 'Title')} class="col-span-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
 									<input type="text" bind:value={editAuthor} placeholder={t(lang, 'Penulis', 'Author')} class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
 									<input type="text" bind:value={editPublisher} placeholder={t(lang, 'Penerbit', 'Publisher')} class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
-									<input type="text" bind:value={editGenre} placeholder="Genre" class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
+									<GenreSelect bind:value={editGenre} {genres} {lang} />
 									<input type="number" min="1" bind:value={editPages} placeholder={t(lang, 'Halaman', 'Pages')} class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
 									<input type="text" bind:value={editIsbn} placeholder={t(lang, 'ISBN-13 (13 digit, opsional)', 'ISBN-13 (13 digits, optional)')} class="col-span-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold" />
 									<button
@@ -895,7 +908,16 @@
 										{#if u.role === 'admin'}
 											<span class="text-zinc-400">{t(lang, 'Akun Admin', 'Admin Account')}</span>
 										{:else}
-											🔥 {u.streakDays}{t(lang, 'h', 'd')} · 📚 {u.booksCount} {t(lang, 'buku', 'books')}
+											<div class="flex items-center gap-3">
+												<span class="inline-flex items-center gap-1">
+													<Icon name="flame" class="h-3.5 w-3.5 text-reward" />
+													{u.streakDays}{t(lang, 'h', 'd')}
+												</span>
+												<span class="inline-flex items-center gap-1">
+													<Icon name="book-open" class="h-3.5 w-3.5 text-accent" />
+													{u.booksCount} {t(lang, 'buku', 'books')}
+												</span>
+											</div>
 										{/if}
 									</td>
 									<td class="px-4 py-3 text-[11px] font-semibold text-zinc-500">{u.registerDate}</td>
@@ -951,10 +973,17 @@
 										<span class="text-xs font-bold text-accent">({t(lang, 'Kamu', 'You')})</span>
 									{/if}
 								</div>
-								<div class="truncate text-xs font-semibold text-zinc-500">
-									{u.userEmail}
+								<div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-zinc-500">
+									<span class="truncate">{u.userEmail}</span>
 									{#if u.role !== 'admin'}
-										· 🔥 {u.streakDays}{t(lang, 'h', 'd')} · 📚 {u.booksCount} {t(lang, 'buku', 'books')}
+										<span class="inline-flex items-center gap-1">
+											<Icon name="flame" class="h-3 w-3 text-reward" />
+											{u.streakDays}{t(lang, 'h', 'd')}
+										</span>
+										<span class="inline-flex items-center gap-1">
+											<Icon name="book-open" class="h-3 w-3 text-accent" />
+											{u.booksCount} {t(lang, 'buku', 'books')}
+										</span>
 									{/if}
 								</div>
 							</div>
@@ -1048,7 +1077,10 @@
 									{badge.badgeId} · {badge.unlockedCount} {t(lang, 'terbuka', 'unlocked')}
 								</span>
 							</div>
-							<div class="mt-0.5 truncate text-sm font-extrabold text-zinc-900">🏅 {badge.badgeName}</div>
+							<div class="mt-0.5 flex items-center gap-1.5 truncate text-sm font-extrabold text-zinc-900">
+								<Icon name="award" class="h-4 w-4 shrink-0 text-reward" />
+								<span class="truncate">{badge.badgeName}</span>
+							</div>
 							<div class="truncate text-xs font-medium text-zinc-500">{badge.description}</div>
 						</div>
 
@@ -1066,9 +1098,10 @@
 									<button
 										type="button"
 										onclick={() => (confirmDeleteId = null)}
-										class="rounded-xl border border-zinc-200 px-2 py-1.5 text-xs font-bold text-zinc-500"
+										aria-label={t(lang, 'Batal', 'Cancel')}
+										class="rounded-xl border border-zinc-200 p-1.5 text-zinc-500"
 									>
-										✕
+										<Icon name="x" class="h-3.5 w-3.5" />
 									</button>
 								</div>
 							{:else}
@@ -1109,9 +1142,10 @@
 				<button
 					type="button"
 					onclick={() => (showCreateModal = false)}
-					class="rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-bold text-zinc-500 hover:bg-zinc-50"
+					aria-label={t(lang, 'Tutup modal', 'Close modal')}
+					class="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:bg-zinc-50"
 				>
-					✕
+					<Icon name="x" class="h-4 w-4" />
 				</button>
 			</div>
 
@@ -1137,12 +1171,12 @@
 					placeholder={t(lang, 'Penerbit *', 'Publisher *')}
 					class="rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
 				/>
-				<input
-					type="text"
-					required
+				<GenreSelect
 					bind:value={newGenre}
-					placeholder="Genre *"
-					class="rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+					{genres}
+					required={true}
+					placeholder={t(lang, 'Genre *', 'Genre *')}
+					{lang}
 				/>
 				<input
 					type="number"

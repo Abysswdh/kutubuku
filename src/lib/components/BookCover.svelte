@@ -8,7 +8,6 @@
 
 	let { title, author, genre, size = 'md' }: Props = $props();
 
-	// Generate 1-2 letter initials from title words
 	let initials = $derived(
 		title
 			.split(' ')
@@ -18,21 +17,32 @@
 			.join('')
 	);
 
-	// Palette driven by genre
+	// Distinct rich editorial book-cover palettes by genre
 	let genreBgClass = $derived.by(() => {
 		const g = (genre || '').toLowerCase();
-		if (g.includes('self') || g.includes('habit')) return 'bg-teal-900 text-teal-100';
-		if (g.includes('product') || g.includes('work')) return 'bg-slate-900 text-slate-100';
-		if (g.includes('fict') || g.includes('novel')) return 'bg-indigo-950 text-indigo-100';
-		if (g.includes('philo') || g.includes('mind')) return 'bg-amber-950 text-amber-100';
-		if (g.includes('sci') || g.includes('tech')) return 'bg-cyan-950 text-cyan-100';
-		return 'bg-zinc-900 text-zinc-100';
+		if (g.includes('self') || g.includes('habit') || g.includes('health'))
+			return 'bg-gradient-to-br from-teal-800 to-emerald-950 text-teal-50';
+		if (g.includes('product') || g.includes('business') || g.includes('financ'))
+			return 'bg-gradient-to-br from-slate-800 to-slate-950 text-slate-50';
+		if (g.includes('fict') || g.includes('novel') || g.includes('literat'))
+			return 'bg-gradient-to-br from-indigo-800 to-indigo-950 text-indigo-50';
+		if (g.includes('philo') || g.includes('hist') || g.includes('relig'))
+			return 'bg-gradient-to-br from-amber-800 to-amber-950 text-amber-50';
+		if (g.includes('sci') || g.includes('tech') || g.includes('edu'))
+			return 'bg-gradient-to-br from-cyan-800 to-sky-950 text-cyan-50';
+		if (g.includes('psych') || g.includes('mind') || g.includes('bio'))
+			return 'bg-gradient-to-br from-emerald-800 to-teal-950 text-emerald-50';
+		if (g.includes('fantas') || g.includes('myster') || g.includes('thrill'))
+			return 'bg-gradient-to-br from-violet-900 to-slate-950 text-violet-50';
+		if (g.includes('roman'))
+			return 'bg-gradient-to-br from-rose-800 to-rose-950 text-rose-50';
+		return 'bg-gradient-to-br from-zinc-800 to-zinc-950 text-zinc-50';
 	});
 
 	let sizeClasses = $derived.by(() => {
 		switch (size) {
 			case 'sm':
-				return 'w-14 h-20 p-2 text-[8px] rounded-lg';
+				return 'w-14 h-20 p-2 text-[8px] rounded-xl';
 			case 'lg':
 				return 'w-24 h-36 p-3 text-xs rounded-2xl';
 			case 'md':
@@ -43,29 +53,29 @@
 </script>
 
 <div
-	class="relative flex shrink-0 flex-col justify-between overflow-hidden shadow-2xs border-l-2 border-white/20 {genreBgClass} {sizeClasses}"
+	class="relative flex shrink-0 flex-col justify-between overflow-hidden border border-white/15 shadow-sm {genreBgClass} {sizeClasses}"
 	aria-hidden="true"
 >
-	<!-- Spine crease overlay -->
-	<div
-		class="pointer-events-none absolute inset-y-0 left-0 w-1 bg-black/25"
-	></div>
+	<!-- Book spine crease + subtle light sheen -->
+	<div class="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-black/30"></div>
+	<div class="pointer-events-none absolute inset-y-0 left-1.5 w-px bg-white/15"></div>
+	<div class="pointer-events-none absolute -top-6 -right-6 h-14 w-14 rounded-full bg-white/10 blur-md"></div>
 
 	<!-- Top: Monogram initials -->
-	<div class="flex items-center justify-between pl-1">
-		<span class="font-mono font-bold tracking-widest opacity-75">{initials}</span>
+	<div class="relative flex items-center justify-between pl-1.5">
+		<span class="font-mono font-bold tracking-widest opacity-80">{initials}</span>
 		<span class="text-[7px] font-semibold uppercase tracking-wider opacity-60">
 			{genre ? genre.slice(0, 4) : 'BOOK'}
 		</span>
 	</div>
 
-	<!-- Middle: Subtle decorative accent line -->
-	<div class="my-auto pl-1 pr-0.5">
-		<div class="h-0.5 w-4 rounded-full bg-white/25"></div>
+	<!-- Middle: Subtle divider rule -->
+	<div class="relative my-auto pl-1.5 pr-0.5">
+		<div class="h-0.5 w-5 rounded-full bg-white/30"></div>
 	</div>
 
 	<!-- Bottom: Title snippet -->
-	<div class="pl-1">
+	<div class="relative pl-1.5">
 		<p class="font-bold tracking-tight leading-tight line-clamp-2">
 			{title}
 		</p>

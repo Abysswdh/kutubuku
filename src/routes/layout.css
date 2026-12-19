@@ -28,7 +28,7 @@
 	body {
 		margin: 0;
 		font-family: var(--font-sans);
-		background-color: #fafafa;
+		background-color: #f6f8f7;
 		color: #18181b;
 		-webkit-font-smoothing: antialiased;
 		-moz-osx-font-smoothing: grayscale;

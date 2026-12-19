@@ -7,6 +7,7 @@
 		label?: string;
 		sublabel?: string;
 		isCelebratory?: boolean;
+		inverted?: boolean;
 	}
 
 	let {
@@ -16,7 +17,8 @@
 		strokeWidth = 8,
 		label,
 		sublabel,
-		isCelebratory = false
+		isCelebratory = false,
+		inverted = false
 	}: Props = $props();
 
 	let isCompleted = $derived(max > 0 && value >= max);
@@ -29,10 +31,17 @@
 	let circumference = $derived(2 * Math.PI * radius);
 	let strokeDashoffset = $derived(circumference - (percentage / 100) * circumference);
 
-	// Ring color changes to warm reward gold when completed, otherwise teal accent
+	// Ring color changes to warm reward gold when completed, otherwise teal accent (or bright teal on dark surfaces)
 	let strokeColor = $derived(
-		isCompleted || isCelebratory ? 'var(--color-reward)' : 'var(--color-accent)'
+		isCompleted || isCelebratory
+			? inverted
+				? '#fbbf24'
+				: 'var(--color-reward)'
+			: inverted
+				? '#5eead4'
+				: 'var(--color-accent)'
 	);
+	let trackColor = $derived(inverted ? 'rgba(255, 255, 255, 0.18)' : '#e4e4e7');
 </script>
 
 <div
@@ -59,7 +68,7 @@
 				cx={size / 2}
 				cy={size / 2}
 				r={radius}
-				stroke="#e4e4e7"
+				stroke={trackColor}
 				stroke-width={strokeWidth}
 				fill="transparent"
 			/>
@@ -83,7 +92,7 @@
 			{#if isCompleted}
 				<!-- Subtle checkmark when goal reached -->
 				<svg
-					class="h-7 w-7 text-reward transition-transform duration-300"
+					class="h-7 w-7 transition-transform duration-300 {inverted ? 'text-amber-300' : 'text-reward'}"
 					viewBox="0 0 24 24"
 					fill="none"
 					stroke="currentColor"
@@ -94,12 +103,12 @@
 				>
 					<polyline points="20 6 9 17 4 12" />
 				</svg>
-				<span class="mt-0.5 text-[10px] font-black text-reward">100%</span>
+				<span class="mt-0.5 text-[10px] font-black {inverted ? 'text-amber-300' : 'text-reward'}">100%</span>
 			{:else}
-				<span class="text-xl font-black tracking-tight text-zinc-900 leading-none">
+				<span class="text-xl font-black tracking-tight leading-none {inverted ? 'text-white' : 'text-zinc-900'}">
 					{percentage}%
 				</span>
-				<span class="mt-0.5 text-[10px] font-medium text-zinc-400">done</span>
+				<span class="mt-0.5 text-[10px] font-medium {inverted ? 'text-teal-200/80' : 'text-zinc-400'}">done</span>
 			{/if}
 		</div>
 	</div>

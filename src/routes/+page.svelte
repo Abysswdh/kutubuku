@@ -4,12 +4,16 @@
 	import { t, type Lang } from '$lib/i18n';
 	import type { PageProps } from './$types';
 	import type { BookStatus } from '$lib/types';
-	import ProgressRing from '$lib/components/ProgressRing.svelte';
 	import BookCard from '$lib/components/BookCard.svelte';
+	import BookCover from '$lib/components/BookCover.svelte';
+	import GenreSelect from '$lib/components/GenreSelect.svelte';
+	import Icon from '$lib/components/Icon.svelte';
+	import ProgressRing from '$lib/components/ProgressRing.svelte';
 
 	let { data }: PageProps = $props();
 
 	let lang = $derived<Lang>(page.data.lang === 'en' ? 'en' : 'id');
+	let genres = $derived<string[]>(page.data.genres ?? []);
 	let stats = $derived(data.stats);
 	let dailyGoal = $derived(data.dailyGoal);
 	let currentlyReading = $derived(data.currentlyReading);
@@ -89,94 +93,111 @@
 
 {#if data.isGuest}
 	<!-- Public Guest Landing Page -->
-	<div class="space-y-10 py-4">
-		<section class="rounded-3xl border-2 border-zinc-200 bg-white p-7 text-center space-y-5 md:p-10">
-			<div class="inline-flex items-center gap-1.5 rounded-full bg-accent-subtle px-3 py-1 text-xs font-extrabold text-accent-text">
-				<span>📚</span>
-				<span>{t(lang, 'Jurnal & Jadwal Baca Harian', 'Gamified Reading Journal')}</span>
-			</div>
+	<div class="space-y-10 py-2">
+		<section class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-teal-900 via-teal-800 to-emerald-950 p-8 text-center text-white shadow-lg md:p-12">
+			<div class="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-teal-400/15 blur-3xl"></div>
+			<div class="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl"></div>
 
-			<h1 class="text-3xl font-black tracking-tight text-zinc-900 md:text-4xl">
-				{t(lang, 'Tuntaskan buku yang sudah ada di rakmu.', 'Finish the books sitting on your shelf.')}
-			</h1>
+			<div class="relative space-y-5">
+				<div class="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-extrabold text-teal-100">
+					<Icon name="book-open" class="h-3.5 w-3.5 text-teal-300" />
+					<span>{t(lang, 'Jurnal & Jadwal Baca Harian', 'Gamified Reading Journal')}</span>
+				</div>
 
-			<p class="mx-auto max-w-lg text-sm font-semibold text-zinc-500">
-				{t(
-					lang,
-					'Kutubuku mengubah koleksi buku fisik maupun digitalmu jadi kebiasaan baca harian—lengkap dengan target realistis, streak, dan dukungan Sobat.',
-					'Kutubuku turns the physical and digital books you already own into a daily reading streak — with smart schedules, annual goals, and Sobat cheering you on.'
-				)}
-			</p>
+				<h1 class="mx-auto max-w-xl text-3xl font-black tracking-tight text-white md:text-4xl">
+					{t(lang, 'Tuntaskan buku yang sudah ada di rakmu.', 'Finish the books sitting on your shelf.')}
+				</h1>
 
-			<div class="flex flex-wrap items-center justify-center gap-3 pt-1">
-				<a
-					href="/auth"
-					class="rounded-2xl bg-accent px-6 py-3 text-sm font-extrabold text-white transition hover:bg-accent-hover"
-				>
-					{t(lang, 'Mulai Gratis →', 'Start Reading Free →')}
-				</a>
-				<a
-					href="/catalog"
-					class="rounded-2xl border-2 border-zinc-200 bg-white px-5 py-3 text-sm font-extrabold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50"
-				>
-					{t(lang, 'Jelajahi Katalog Buku', 'Browse Verified Books')}
-				</a>
+				<p class="mx-auto max-w-lg text-sm font-medium leading-relaxed text-teal-100/85">
+					{t(
+						lang,
+						'Kutubuku mengubah koleksi buku fisik maupun digitalmu jadi kebiasaan baca harian — lengkap dengan stopwatch baca, target realistis, streak, dan dukungan Sobat.',
+						'Kutubuku turns the physical and digital books you already own into a daily reading habit — with a reading stopwatch, realistic schedules, streaks, and Sobat cheering you on.'
+					)}
+				</p>
+
+				<div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+					<a
+						href="/auth"
+						class="inline-flex items-center gap-2 rounded-2xl bg-white px-6 py-3 text-sm font-extrabold text-teal-950 shadow-sm transition hover:bg-teal-50"
+					>
+						<span>{t(lang, 'Mulai Gratis', 'Start Reading Free')}</span>
+						<Icon name="arrow-right" class="h-4 w-4" />
+					</a>
+					<a
+						href="/catalog"
+						class="inline-flex items-center gap-2 rounded-2xl border border-white/25 bg-white/10 px-5 py-3 text-sm font-extrabold text-white transition hover:bg-white/20"
+					>
+						<Icon name="library" class="h-4 w-4" />
+						<span>{t(lang, 'Jelajahi Katalog', 'Browse Catalog')}</span>
+					</a>
+				</div>
 			</div>
 		</section>
 
 		<!-- 3 Value Props -->
-		<section class="grid gap-3.5 md:grid-cols-3">
-			<div class="rounded-2xl border-2 border-zinc-200 bg-white p-5 space-y-1.5">
-				<div class="text-2xl" aria-hidden="true">🔥</div>
+		<section class="grid gap-4 md:grid-cols-3">
+			<div class="rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-xs space-y-2.5">
+				<span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-reward-subtle text-reward">
+					<Icon name="flame" class="h-5 w-5" filled />
+				</span>
 				<h2 class="text-sm font-extrabold text-zinc-900">
-					{t(lang, 'Streak Harian & XP', 'Daily Streaks & XP')}
+					{t(lang, 'Streak Harian & Stopwatch', 'Daily Streaks & Stopwatch')}
 				</h2>
-				<p class="text-xs font-medium text-zinc-500">
-					{t(lang, 'Catat progres halaman dalam hitungan detik, penuhi target harian, dan raih lencana.', 'Log pages in seconds, hit your daily target, and unlock milestone badges.')}
+				<p class="text-xs font-medium leading-relaxed text-zinc-500">
+					{t(lang, 'Ukur durasi baca langsung dengan stopwatch, catat halaman dalam hitungan detik, dan raih lencana.', 'Time your reading live, log pages in seconds, hit daily targets, and unlock badges.')}
 				</p>
 			</div>
-			<div class="rounded-2xl border-2 border-zinc-200 bg-white p-5 space-y-1.5">
-				<div class="text-2xl" aria-hidden="true">📅</div>
+			<div class="rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-xs space-y-2.5">
+				<span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+					<Icon name="calendar" class="h-5 w-5" />
+				</span>
 				<h2 class="text-sm font-extrabold text-zinc-900">
-					{t(lang, 'Jadwal Anti-Tsundoku', 'Anti-Tsundoku Planner')}
+					{t(lang, 'Jadwal & Prediksi Adaptif', 'Adaptive Schedule & Forecast')}
 				</h2>
-				<p class="text-xs font-medium text-zinc-500">
-					{t(lang, 'Batasi buku yang dibaca bersamaan agar setiap buku tuntas sampai halaman terakhir.', 'Limit concurrent books and pace your pages so every book reaches the last page.')}
+				<p class="text-xs font-medium leading-relaxed text-zinc-500">
+					{t(lang, 'Batasi buku bersamaan dan pantau prediksi tanggal selesai berdasarkan kecepatan bacamu.', 'Limit concurrent books and track finish-date forecasts based on your actual reading speed.')}
 				</p>
 			</div>
-			<div class="rounded-2xl border-2 border-zinc-200 bg-white p-5 space-y-1.5">
-				<div class="text-2xl" aria-hidden="true">🎉</div>
+			<div class="rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-xs space-y-2.5">
+				<span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+					<Icon name="users" class="h-5 w-5" />
+				</span>
 				<h2 class="text-sm font-extrabold text-zinc-900">
 					{t(lang, 'Sobat & Kartu Profil', 'Sobat & Shareable Cards')}
 				</h2>
-				<p class="text-xs font-medium text-zinc-500">
-					{t(lang, 'Ikuti teman baca, rayakan pencapaian mereka, dan bagikan tautan profilmu.', 'Follow friends, celebrate milestones, and share your public reader profile link.')}
+				<p class="text-xs font-medium leading-relaxed text-zinc-500">
+					{t(lang, 'Ikuti teman baca, apresiasi pencapaian mereka, dan bagikan tautan profil publikmu.', 'Follow reading buddies, cheer milestones, and share your public reader profile link.')}
 				</p>
 			</div>
 		</section>
 
 		<!-- Live Verified Catalog Preview -->
 		{#if data.featuredBooks.length > 0}
-			<section class="space-y-3.5">
+			<section class="space-y-4">
 				<div class="flex items-center justify-between">
 					<h2 class="text-xs font-extrabold tracking-wider text-zinc-400 uppercase">
 						{t(lang, 'Katalog Buku Terverifikasi', 'Verified Book Catalog')}
 					</h2>
-					<a href="/catalog" class="text-xs font-extrabold text-accent hover:underline">
-						{t(lang, 'Lihat semua →', 'View all →')}
+					<a href="/catalog" class="inline-flex items-center gap-1 text-xs font-extrabold text-accent hover:underline">
+						<span>{t(lang, 'Lihat semua', 'View all')}</span>
+						<Icon name="arrow-right" class="h-3.5 w-3.5" />
 					</a>
 				</div>
-				<div class="grid gap-3 sm:grid-cols-2">
+				<div class="grid gap-3.5 sm:grid-cols-2">
 					{#each data.featuredBooks as item (item.bookId)}
-						<div class="rounded-2xl border-2 border-zinc-200 bg-white p-4 space-y-1.5">
-							<div class="flex items-center justify-between gap-2">
-								<span class="rounded-md bg-accent-subtle px-2 py-0.5 text-[10px] font-extrabold text-accent-text uppercase">
-									{item.genre}
-								</span>
-								<span class="text-[11px] font-bold text-zinc-400">{item.pageCount} {t(lang, 'hlm', 'p')}</span>
+						<div class="flex items-center gap-3.5 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs transition hover:border-accent/35 hover:shadow-sm">
+							<BookCover title={item.title} author={item.author} genre={item.genre} size="sm" />
+							<div class="min-w-0 flex-1 space-y-1">
+								<div class="flex items-center justify-between gap-2">
+									<span class="truncate rounded-md bg-accent-subtle px-2 py-0.5 text-[10px] font-extrabold text-accent-text uppercase">
+										{item.genre}
+									</span>
+									<span class="shrink-0 text-[11px] font-bold text-zinc-400">{item.pageCount} {t(lang, 'hlm', 'p')}</span>
+								</div>
+								<h3 class="truncate text-sm font-extrabold text-zinc-900">{item.title}</h3>
+								<p class="truncate text-xs font-semibold text-zinc-500">{item.author}</p>
 							</div>
-							<h3 class="truncate text-sm font-extrabold text-zinc-900">{item.title}</h3>
-							<p class="truncate text-xs font-semibold text-zinc-500">{item.author}</p>
 						</div>
 					{/each}
 				</div>
@@ -184,219 +205,235 @@
 		{/if}
 	</div>
 {:else if stats && dailyGoal}
-<div class="space-y-6">
-	<!-- Header with Quick Add Book Button -->
-	<div class="flex items-center justify-between gap-2">
-		<h1 class="text-xl font-extrabold tracking-tight text-zinc-900">
-			{t(lang, 'Jurnal Baca', 'Reading Journal')}
-		</h1>
-		<div class="flex items-center gap-2">
-			<a
-				href="/catalog"
-				class="rounded-xl border-2 border-zinc-200 bg-white px-3 py-2 text-xs font-extrabold text-zinc-600 transition hover:border-zinc-300 hover:bg-zinc-50"
-			>
-				{t(lang, 'Katalog', 'Catalog')}
-			</a>
-			<button
-				type="button"
-				onclick={() => (showAddForm = !showAddForm)}
-				class="rounded-xl border-2 px-3.5 py-2 text-xs font-extrabold transition {showAddForm
-					? 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
-					: 'border-accent bg-accent text-white hover:bg-accent-hover'}"
-			>
-				{showAddForm ? t(lang, 'Tutup', 'Close') : t(lang, '+ Tambah Buku', '+ Add Book')}
-			</button>
+	<div class="space-y-6">
+		<!-- Header with Quick Add Book Button -->
+		<div class="flex items-center justify-between gap-2">
+			<div>
+				<h1 class="text-xl font-extrabold tracking-tight text-zinc-900">
+					{t(lang, 'Jurnal Baca', 'Reading Journal')}
+				</h1>
+				<p class="text-xs font-medium text-zinc-500">
+					{t(lang, 'Catat progres harianmu dan jaga konsistensi.', 'Log daily progress and keep your streak alive.')}
+				</p>
+			</div>
+			<div class="flex items-center gap-2">
+				<a
+					href="/catalog"
+					class="rounded-xl border-2 border-zinc-200 bg-white px-3 py-2 text-xs font-extrabold text-zinc-600 transition hover:border-zinc-300 hover:bg-zinc-50"
+				>
+					{t(lang, 'Katalog', 'Catalog')}
+				</a>
+				<button
+					type="button"
+					onclick={() => (showAddForm = !showAddForm)}
+					class="inline-flex items-center gap-1 rounded-xl border-2 px-3.5 py-2 text-xs font-extrabold shadow-xs transition {showAddForm
+						? 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
+						: 'border-accent bg-accent text-white hover:bg-accent-hover'}"
+				>
+					<Icon name={showAddForm ? 'x' : 'plus'} class="h-3.5 w-3.5" />
+					<span>{showAddForm ? t(lang, 'Tutup', 'Close') : t(lang, 'Tambah Buku', 'Add Book')}</span>
+				</button>
+			</div>
 		</div>
-	</div>
 
-	<!-- Expandable Add Book Card -->
-	{#if showAddForm}
-		<form
-			onsubmit={handleAddBook}
-			class="rounded-2xl border-2 border-accent/30 bg-white p-5 space-y-3.5"
+		<!-- Expandable Add Book Card -->
+		{#if showAddForm}
+			<form
+				onsubmit={handleAddBook}
+				class="rounded-2xl border-2 border-accent/30 bg-white p-5 shadow-sm space-y-3.5"
+			>
+				<div class="flex items-center justify-between">
+					<h2 class="text-sm font-extrabold text-zinc-900">
+						{t(lang, 'Tambah buku ke rakmu', 'Add a book to your shelf')}
+					</h2>
+					<span class="text-[11px] font-bold text-zinc-400">
+						{t(lang, 'Fisik atau digital', 'Physical or digital')}
+					</span>
+				</div>
+
+				{#if addError}
+					<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+						<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
+						<span>{addError}</span>
+					</div>
+				{/if}
+
+				<div class="space-y-2.5">
+					<input
+						type="text"
+						required
+						bind:value={newTitle}
+						placeholder={t(lang, 'Judul buku *', 'Book title *')}
+						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+					/>
+
+					<div class="grid grid-cols-2 gap-2.5">
+						<input
+							type="text"
+							bind:value={newAuthor}
+							placeholder={t(lang, 'Penulis', 'Author')}
+							class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+						/>
+						<input
+							type="number"
+							min="1"
+							required
+							bind:value={newTotalPages}
+							placeholder={t(lang, 'Total halaman *', 'Total pages *')}
+							class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+						/>
+					</div>
+
+					<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+						<GenreSelect
+							bind:value={newGenre}
+							{genres}
+							placeholder={t(lang, 'Cari atau pilih genre...', 'Search or pick genre...')}
+							{lang}
+						/>
+						<select
+							bind:value={newStatus}
+							class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-bold text-zinc-800 focus:border-accent focus:bg-white focus:outline-none"
+						>
+							<option value="reading">{t(lang, 'Sedang dibaca', 'Reading now')}</option>
+							<option value="want_to_read">{t(lang, 'Rencana baca', 'Planned')}</option>
+							<option value="paused">{t(lang, 'Dijeda', 'Paused')}</option>
+							<option value="completed">{t(lang, 'Selesai', 'Finished')}</option>
+						</select>
+					</div>
+				</div>
+
+				<button
+					type="submit"
+					disabled={isAdding || !newTitle.trim()}
+					class="w-full rounded-xl bg-accent py-2.5 text-xs font-extrabold tracking-wider text-white uppercase shadow-xs transition hover:bg-accent-hover disabled:opacity-50"
+				>
+					{isAdding
+						? t(lang, 'Menambahkan...', 'Adding to shelf...')
+						: t(lang, 'Simpan Buku', 'Save Book')}
+				</button>
+			</form>
+		{/if}
+
+		<!-- Eye-Catching Deep-Teal Daily Goal Hero Card -->
+		<section
+			aria-labelledby="daily-goal-heading"
+			class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-teal-800 via-teal-900 to-emerald-950 p-6 text-white shadow-md"
 		>
+			<div class="pointer-events-none absolute -top-16 -right-16 h-44 w-44 rounded-full bg-teal-400/15 blur-2xl"></div>
+
+			<div class="relative flex items-center justify-between gap-4">
+				<div class="space-y-1.5">
+					<div class="inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-wider text-teal-200 uppercase">
+						<Icon name="target" class="h-3.5 w-3.5" />
+						<h2 id="daily-goal-heading">
+							{t(lang, 'Target Hari Ini', "Today's Goal")}
+						</h2>
+					</div>
+
+					<div class="flex items-baseline gap-1.5">
+						<span class="text-4xl font-black tracking-tight text-white">
+							{stats.todayPagesRead}
+						</span>
+						<span class="text-sm font-bold text-teal-200/80">
+							/ {dailyGoal.targetPages} {t(lang, 'halaman', 'pages')}
+						</span>
+					</div>
+
+					<p class="text-xs font-medium text-teal-100/85">
+						{#if isGoalReached}
+							<span class="inline-flex items-center gap-1 font-extrabold text-amber-300">
+								<Icon name="check-circle" class="h-3.5 w-3.5" />
+								{t(lang, 'Target tercapai! Bonus +20 XP didapat.', 'Goal reached! +20 bonus XP earned.')}
+							</span>
+						{:else}
+							{t(lang, `${pagesRemaining} halaman lagi untuk target hari ini.`, `${pagesRemaining} more pages to hit today's goal.`)}
+						{/if}
+					</p>
+				</div>
+
+				<div class="shrink-0">
+					<ProgressRing
+						value={stats.todayPagesRead}
+						max={dailyGoal.targetPages}
+						size={82}
+						strokeWidth={7}
+						isCelebratory={isGoalReached}
+						inverted={true}
+					/>
+				</div>
+			</div>
+
+			{#if currentlyReading}
+				<a
+					href="/books/{currentlyReading.id}"
+					class="relative mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-white px-4 py-2.5 text-xs font-extrabold tracking-wide text-teal-950 shadow-xs transition hover:bg-teal-50"
+				>
+					<Icon name="timer" class="h-4 w-4 text-accent" />
+					<span class="truncate">{t(lang, 'Catat Sesi Baca', 'Log Reading Session')} · {currentlyReading.title}</span>
+					<Icon name="arrow-right" class="h-3.5 w-3.5 shrink-0 text-accent" />
+				</a>
+			{/if}
+		</section>
+
+		<!-- Bookshelf Section with Status Filter Pills -->
+		<section aria-labelledby="books-heading" class="space-y-3.5">
 			<div class="flex items-center justify-between">
-				<h2 class="text-sm font-extrabold text-zinc-900">
-					{t(lang, 'Tambah buku ke rakmu', 'Add a book to your shelf')}
+				<h2 id="books-heading" class="text-xs font-extrabold tracking-wider text-zinc-500 uppercase">
+					{t(lang, 'Rak Bukumu', 'Your Bookshelf')} ({books.length})
 				</h2>
-				<span class="text-[11px] font-bold text-zinc-400">
-					{t(lang, 'Fisik atau digital', 'Physical or digital')}
+				<span class="text-[11px] font-semibold text-zinc-400">
+					{t(lang, 'Ketuk buku untuk catat, edit, atau hapus', 'Tap a book to log, edit, or delete')}
 				</span>
 			</div>
 
-			{#if addError}
-				<div class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
-					{addError}
-				</div>
-			{/if}
-
-			<div class="space-y-2.5">
-				<input
-					type="text"
-					required
-					bind:value={newTitle}
-					placeholder={t(lang, 'Judul buku *', 'Book title *')}
-					class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
-				/>
-
-				<div class="grid grid-cols-2 gap-2.5">
-					<input
-						type="text"
-						bind:value={newAuthor}
-						placeholder={t(lang, 'Penulis', 'Author')}
-						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
-					/>
-					<input
-						type="number"
-						min="1"
-						required
-						bind:value={newTotalPages}
-						placeholder={t(lang, 'Total halaman *', 'Total pages *')}
-						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
-					/>
-				</div>
-
-				<div class="grid grid-cols-2 gap-2.5">
-					<input
-						type="text"
-						bind:value={newGenre}
-						placeholder={t(lang, 'Genre (mis. Sains)', 'Genre (e.g. Science)')}
-						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
-					/>
-					<select
-						bind:value={newStatus}
-						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-bold text-zinc-800 focus:border-accent focus:bg-white focus:outline-none"
-					>
-						<option value="reading">{t(lang, 'Sedang dibaca', 'Reading now')}</option>
-						<option value="want_to_read">{t(lang, 'Rencana baca', 'Planned')}</option>
-						<option value="paused">{t(lang, 'Dijeda', 'Paused')}</option>
-						<option value="completed">{t(lang, 'Selesai', 'Finished')}</option>
-					</select>
-				</div>
-			</div>
-
-			<button
-				type="submit"
-				disabled={isAdding || !newTitle.trim()}
-				class="w-full rounded-xl bg-accent py-2.5 text-xs font-extrabold tracking-wider text-white uppercase transition hover:bg-accent-hover disabled:opacity-50"
-			>
-				{isAdding
-					? t(lang, 'Menambahkan...', 'Adding to shelf...')
-					: t(lang, 'Simpan Buku', 'Save Book')}
-			</button>
-		</form>
-	{/if}
-
-	<!-- Daily Goal Card -->
-	<section
-		aria-labelledby="daily-goal-heading"
-		class="rounded-2xl border-2 border-zinc-200 bg-white p-5"
-	>
-		<div class="flex items-center justify-between gap-4">
-			<div class="space-y-1">
-				<h2
-					id="daily-goal-heading"
-					class="text-xs font-extrabold tracking-wider text-zinc-400 uppercase"
-				>
-					{t(lang, 'Target Hari Ini', "Today's Goal")}
-				</h2>
-
-				<div class="flex items-baseline gap-1.5">
-					<span class="text-3xl font-black text-zinc-900">
-						{stats.todayPagesRead}
-					</span>
-					<span class="text-sm font-bold text-zinc-400">
-						/ {dailyGoal.targetPages} {t(lang, 'halaman', 'pages')}
-					</span>
-				</div>
-
-				<p class="text-xs font-medium text-zinc-500">
-					{#if isGoalReached}
-						<span class="font-bold text-reward-text">
-							{t(lang, 'Target tercapai! Bonus +20 XP didapat.', 'Goal reached! +20 bonus XP earned.')}
-						</span>
-					{:else}
-						{t(lang, `${pagesRemaining} halaman lagi untuk target hari ini.`, `${pagesRemaining} more pages to hit today's goal.`)}
+			<!-- Horizontal Filter Pills -->
+			<div class="flex gap-1.5 overflow-x-auto pb-1">
+				{#each filterTabs as tab (tab.id)}
+					{@const count = countFor(tab.id)}
+					{#if tab.id === 'all' || count > 0 || activeFilter === tab.id}
+						<button
+							type="button"
+							onclick={() => (activeFilter = tab.id)}
+							class="shrink-0 rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition {activeFilter === tab.id
+								? 'border-accent bg-accent text-white shadow-2xs'
+								: 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300'}"
+						>
+							{tab.label}
+							<span class="ml-1 opacity-75">{count}</span>
+						</button>
 					{/if}
-				</p>
-			</div>
-
-			<div class="shrink-0">
-				<ProgressRing
-					value={stats.todayPagesRead}
-					max={dailyGoal.targetPages}
-					size={76}
-					strokeWidth={7}
-					isCelebratory={isGoalReached}
-				/>
-			</div>
-		</div>
-
-		{#if currentlyReading}
-			<a
-				href="/books/{currentlyReading.id}"
-				class="mt-4 flex min-h-[44px] w-full items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-xs font-extrabold tracking-wider text-white uppercase transition-colors hover:bg-accent-hover"
-			>
-				+ {t(lang, 'Catat Sesi Baca', 'Log Reading Session')} · {currentlyReading.title}
-			</a>
-		{/if}
-	</section>
-
-	<!-- Bookshelf Section with Status Filter Pills -->
-	<section aria-labelledby="books-heading" class="space-y-3.5">
-		<div class="flex items-center justify-between">
-			<h2 id="books-heading" class="text-xs font-extrabold tracking-wider text-zinc-400 uppercase">
-				{t(lang, 'Rak Bukumu', 'Your Bookshelf')} ({books.length})
-			</h2>
-			<span class="text-[11px] font-semibold text-zinc-400">
-				{t(lang, 'Ketuk buku untuk catat, edit, atau hapus', 'Tap a book to log, edit, or delete')}
-			</span>
-		</div>
-
-		<!-- Horizontal Filter Pills -->
-		<div class="flex gap-1.5 overflow-x-auto pb-1">
-			{#each filterTabs as tab (tab.id)}
-				{@const count = countFor(tab.id)}
-				{#if tab.id === 'all' || count > 0 || activeFilter === tab.id}
-					<button
-						type="button"
-						onclick={() => (activeFilter = tab.id)}
-						class="shrink-0 rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition {activeFilter === tab.id
-							? 'border-accent bg-accent text-white'
-							: 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300'}"
-					>
-						{tab.label}
-						<span class="ml-1 opacity-75">{count}</span>
-					</button>
-				{/if}
-			{/each}
-		</div>
-
-		{#if filteredBooks.length === 0}
-			<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-6 text-center space-y-2.5">
-				<div class="text-2xl" aria-hidden="true">📖</div>
-				<p class="text-xs font-bold text-zinc-500">
-					{books.length === 0
-						? t(lang, 'Rak bukumu masih kosong. Tambahkan buku pertamamu!', 'Your bookshelf is empty. Add your first book to start tracking!')
-						: t(lang, 'Belum ada buku di kategori ini.', 'No books in this category yet.')}
-				</p>
-				{#if books.length === 0}
-					<button
-						type="button"
-						onclick={() => (showAddForm = true)}
-						class="rounded-xl bg-accent px-4 py-2 text-xs font-extrabold text-white hover:bg-accent-hover"
-					>
-						{t(lang, '+ Tambah Buku Pertama', '+ Add Your First Book')}
-					</button>
-				{/if}
-			</div>
-		{:else}
-			<div class="space-y-3">
-				{#each filteredBooks as book (book.id)}
-					<BookCard {book} showLogButton={book.status === 'reading'} />
 				{/each}
 			</div>
-		{/if}
-	</section>
-</div>
+
+			{#if filteredBooks.length === 0}
+				<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-8 text-center space-y-3">
+					<div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-subtle text-accent">
+						<Icon name="book-open" class="h-6 w-6" />
+					</div>
+					<p class="text-xs font-bold text-zinc-500">
+						{books.length === 0
+							? t(lang, 'Rak bukumu masih kosong. Tambahkan buku pertamamu!', 'Your bookshelf is empty. Add your first book to start tracking!')
+							: t(lang, 'Belum ada buku di kategori ini.', 'No books in this category yet.')}
+					</p>
+					{#if books.length === 0}
+						<button
+							type="button"
+							onclick={() => (showAddForm = true)}
+							class="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-accent-hover"
+						>
+							<Icon name="plus" class="h-3.5 w-3.5" />
+							<span>{t(lang, 'Tambah Buku Pertama', 'Add Your First Book')}</span>
+						</button>
+					{/if}
+				</div>
+			{:else}
+				<div class="space-y-3">
+					{#each filteredBooks as book (book.id)}
+						<BookCard {book} showLogButton={book.status === 'reading'} />
+					{/each}
+				</div>
+			{/if}
+		</section>
+	</div>
 {/if}

@@ -129,6 +129,22 @@ async function resolveOrCreateGenre(genreName: string): Promise<string | null> {
 	return genreId;
 }
 
+export async function fetchGenreNames(): Promise<string[]> {
+	const sql = getDb();
+	if (!sql) return [];
+	try {
+		const rows = await sql`
+			SELECT DISTINCT genrename AS "genreName"
+			FROM genre
+			WHERE NULLIF(TRIM(genrename), '') IS NOT NULL
+			ORDER BY genrename ASC
+		`;
+		return rows.map((r) => String(r.genreName).trim()).filter(Boolean);
+	} catch {
+		return [];
+	}
+}
+
 export async function fetchVerifiedCatalog(userId?: string, limit = 60): Promise<CatalogBook[]> {
 	const sql = getDb();
 	if (!sql) return [];
