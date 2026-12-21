@@ -1,4 +1,8 @@
+import type postgres from 'postgres';
 import { getDb } from '$lib/server/db';
+import { AppError, isPgErrorCode } from '$lib/server/errors';
+
+type SqlClient = postgres.Sql;
 
 export type VerificationStatus = 'pending' | 'verified' | 'rejected';
 
@@ -83,49 +87,46 @@ function getInitials(name: string): string {
 	);
 }
 
-async function resolveOrCreatePublisher(publisherName: string): Promise<string> {
-	const sql = getDb()!;
-	const clean = publisherName.trim() || 'Independent Press';
-	const [existing] = await sql`
+async function resolveOrCreatePublisher(tx: SqlClient, publisherName: string): Promise<string> {
+	const clean = publisherName.trim().slice(0, 255) || 'Independent Press';
+	const [existing] = await tx`
 		SELECT publisherid FROM publisher WHERE LOWER(publishername) = ${clean.toLowerCase()} LIMIT 1
 	`;
 	if (existing?.publisherid) return String(existing.publisherid).trim();
 
-	const [maxRow] = await sql`SELECT COALESCE(MAX(SUBSTRING(publisherid FROM 3)::int), 0) AS max_num FROM publisher`;
+	const [maxRow] = await tx`SELECT COALESCE(MAX(SUBSTRING(publisherid FROM 3)::int), 0) AS max_num FROM publisher`;
 	const publisherId = `PU${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
-	await sql`INSERT INTO publisher (publisherid, publishername) VALUES (${publisherId}, ${clean})`;
+	await tx`INSERT INTO publisher (publisherid, publishername) VALUES (${publisherId}, ${clean})`;
 	return publisherId;
 }
 
-async function resolveOrCreateAuthor(authorName: string): Promise<string | null> {
-	const sql = getDb()!;
-	const clean = authorName.trim();
+async function resolveOrCreateAuthor(tx: SqlClient, authorName: string): Promise<string | null> {
+	const clean = authorName.trim().slice(0, 100);
 	if (!clean || clean === 'Unknown Author') return null;
 
-	const [existing] = await sql`
+	const [existing] = await tx`
 		SELECT authorid FROM author WHERE LOWER(authorname) = ${clean.toLowerCase()} LIMIT 1
 	`;
 	if (existing?.authorid) return String(existing.authorid).trim();
 
-	const [maxRow] = await sql`SELECT COALESCE(MAX(SUBSTRING(authorid FROM 3)::int), 0) AS max_num FROM author`;
+	const [maxRow] = await tx`SELECT COALESCE(MAX(SUBSTRING(authorid FROM 3)::int), 0) AS max_num FROM author`;
 	const authorId = `AU${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
-	await sql`INSERT INTO author (authorid, authorname) VALUES (${authorId}, ${clean})`;
+	await tx`INSERT INTO author (authorid, authorname) VALUES (${authorId}, ${clean})`;
 	return authorId;
 }
 
-async function resolveOrCreateGenre(genreName: string): Promise<string | null> {
-	const sql = getDb()!;
-	const clean = genreName.trim();
+async function resolveOrCreateGenre(tx: SqlClient, genreName: string): Promise<string | null> {
+	const clean = genreName.trim().slice(0, 100);
 	if (!clean) return null;
 
-	const [existing] = await sql`
+	const [existing] = await tx`
 		SELECT genreid FROM genre WHERE LOWER(genrename) = ${clean.toLowerCase()} LIMIT 1
 	`;
 	if (existing?.genreid) return String(existing.genreid).trim();
 
-	const [maxRow] = await sql`SELECT COALESCE(MAX(SUBSTRING(genreid FROM 3)::int), 0) AS max_num FROM genre`;
+	const [maxRow] = await tx`SELECT COALESCE(MAX(SUBSTRING(genreid FROM 3)::int), 0) AS max_num FROM genre`;
 	const genreId = `GN${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
-	await sql`INSERT INTO genre (genreid, genrename) VALUES (${genreId}, ${clean})`;
+	await tx`INSERT INTO genre (genreid, genrename) VALUES (${genreId}, ${clean})`;
 	return genreId;
 }
 
@@ -204,7 +205,8 @@ export async function fetchVerifiedCatalog(userId?: string, limit = 60): Promise
 export async function addExistingCatalogBookToShelf(
 	bookId: string,
 	userId: string,
-	status: 'reading' | 'planned' = 'planned'
+	status: 'reading' | 'planned' = 'planned',
+	initialCurrentPage = 0
 ): Promise<void> {
 	const sql = getDb();
 	if (!sql) return;
@@ -220,12 +222,40 @@ export async function addExistingCatalogBookToShelf(
 	`;
 	if (existing) return;
 
+	const [bookRow] = await sql`
+		SELECT pagecount AS "pageCount"
+		FROM book
+		WHERE bookid = ${cleanBookId}
+		  AND COALESCE(verificationstatus, 'verified') = 'verified'
+		LIMIT 1
+	`;
+	if (!bookRow) {
+		throw new AppError('Buku katalog terverifikasi tidak ditemukan.', 404);
+	}
+	const maxSafePage = Math.max(0, Number(bookRow.pageCount) - 1);
+	const safePage = Math.max(0, Math.min(Math.round(initialCurrentPage) || 0, maxSafePage));
+
 	const [ubMax] = await sql`SELECT COALESCE(MAX(SUBSTRING(userbookid FROM 3)::int), 0) AS max_num FROM user_book`;
 	const userBookId = `UB${String(Number(ubMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
 
 	await sql`
 		INSERT INTO user_book (userbookid, userid, bookid, status, currentpage, startdate)
-		VALUES (${userBookId}, ${cleanUserId}, ${cleanBookId}, ${status}, 0, ${status === 'reading' ? new Date().toISOString().split('T')[0] : null})
+		VALUES (
+			${userBookId},
+			${cleanUserId},
+			${cleanBookId},
+			${status},
+			${safePage},
+			CASE
+				WHEN ${status} = 'reading' THEN (
+					SELECT (NOW() AT TIME ZONE COALESCE(NULLIF(timezone, ''), 'Asia/Jakarta'))::date
+					FROM app_user
+					WHERE userid = ${cleanUserId}
+					LIMIT 1
+				)
+				ELSE NULL
+			END
+		)
 	`;
 }
 
@@ -238,7 +268,11 @@ export async function fetchPublicProfile(userId: string): Promise<PublicProfileD
 		SELECT
 			u.userid AS "userId",
 			u.username AS "userName",
-			u.currentstreak AS "streakDays",
+			CASE
+				WHEN u.lastactivitydate >= (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date - 1
+					THEN u.currentstreak
+				ELSE 0
+			END AS "streakDays",
 			u.longeststreak AS "longestStreak",
 			u.registerdate AS "registerDate",
 			COALESCE((
@@ -249,6 +283,7 @@ export async function fetchPublicProfile(userId: string): Promise<PublicProfileD
 			), 0) AS "totalXp"
 		FROM app_user u
 		WHERE u.userid = ${cleanId}
+		  AND COALESCE(u.role, 'user') <> 'admin'
 		LIMIT 1
 	`;
 	if (!user) return null;
@@ -259,8 +294,20 @@ export async function fetchPublicProfile(userId: string): Promise<PublicProfileD
 				rc.challengeyear AS "year",
 				COALESCE(rc.targetbooks, 12) AS "targetBooks",
 				COALESCE(rc.targetpages, 3600) AS "targetPages",
-				(SELECT COUNT(*)::int FROM user_book ub WHERE ub.userid = rc.userid AND ub.status = 'finished') AS "completedBooks",
-				COALESCE((SELECT SUM(ub.currentpage)::int FROM user_book ub WHERE ub.userid = rc.userid), 0) AS "completedPages"
+				(
+					SELECT COUNT(*)::int
+					FROM user_book ub
+					WHERE ub.userid = rc.userid
+					  AND ub.status = 'finished'
+					  AND EXTRACT(YEAR FROM COALESCE(ub.enddate, ub.startdate, ub.addedat::date)) = rc.challengeyear
+				) AS "completedBooks",
+				COALESCE((
+					SELECT SUM(pl.pagesread)::int
+					FROM progress_log pl
+					JOIN user_book ub ON ub.userbookid = pl.userbookid
+					WHERE ub.userid = rc.userid
+					  AND EXTRACT(YEAR FROM pl.logdate) = rc.challengeyear
+				), 0) AS "completedPages"
 			FROM reading_challenge rc
 			WHERE rc.userid = ${cleanId}
 			ORDER BY rc.challengeyear DESC
@@ -478,6 +525,87 @@ export async function fetchAdminDashboard(): Promise<{
 	};
 }
 
+export async function fetchAdminExportBooks(): Promise<CatalogBook[]> {
+	const sql = getDb();
+	if (!sql) return [];
+
+	const rows = await sql`
+		SELECT
+			b.bookid AS "bookId",
+			b.title,
+			b.isbn13,
+			b.pagecount AS "pageCount",
+			COALESCE(b.verificationstatus, 'verified') AS "verificationStatus",
+			COALESCE(p.publishername, 'Independent Press') AS "publisher",
+			COALESCE(
+				(SELECT string_agg(a.authorname, ', ')
+				 FROM book_author ba
+				 JOIN author a ON a.authorid = ba.authorid
+				 WHERE ba.bookid = b.bookid),
+				'Unknown Author'
+			) AS "author",
+			COALESCE(
+				(SELECT g.genrename
+				 FROM book_genre bg
+				 JOIN genre g ON g.genreid = bg.genreid
+				 WHERE bg.bookid = b.bookid
+				 LIMIT 1),
+				'General'
+			) AS "genre",
+			(SELECT COUNT(*)::int FROM user_book ub WHERE ub.bookid = b.bookid) AS "shelfCount"
+		FROM book b
+		LEFT JOIN publisher p ON p.publisherid = b.publisherid
+		ORDER BY b.bookid DESC
+	`;
+
+	return rows.map((r) => ({
+		bookId: String(r.bookId).trim(),
+		title: r.title,
+		author: r.author,
+		publisher: r.publisher,
+		genre: r.genre,
+		isbn13: r.isbn13 ? String(r.isbn13).trim() : null,
+		pageCount: Number(r.pageCount),
+		verificationStatus: (r.verificationStatus as VerificationStatus) ?? 'verified',
+		onShelf: false,
+		shelfCount: Number(r.shelfCount ?? 0)
+	}));
+}
+
+export async function fetchAdminExportUsers(): Promise<AdminUserRow[]> {
+	const sql = getDb();
+	if (!sql) return [];
+
+	const rows = await sql`
+		SELECT
+			u.userid AS "userId",
+			u.username AS "userName",
+			u.useremail AS "userEmail",
+			COALESCE(u.role, 'user') AS "role",
+			u.passwordhash AS "passwordHash",
+			u.registerdate AS "registerDate",
+			CASE
+				WHEN u.lastactivitydate >= (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date - 1
+					THEN u.currentstreak
+				ELSE 0
+			END AS "streakDays",
+			(SELECT COUNT(*)::int FROM user_book ub WHERE ub.userid = u.userid) AS "booksCount"
+		FROM app_user u
+		ORDER BY u.userid DESC
+	`;
+
+	return rows.map((u) => ({
+		userId: String(u.userId).trim(),
+		userName: u.userName,
+		userEmail: u.userEmail,
+		role: u.role === 'admin' ? 'admin' : 'user',
+		authMethod: String(u.passwordHash ?? '').startsWith('oauth:google:') ? 'google' : 'email',
+		registerDate: new Date(u.registerDate).toISOString().split('T')[0],
+		booksCount: Number(u.booksCount),
+		streakDays: Number(u.streakDays)
+	}));
+}
+
 export async function adminCreateOfficialBook(input: {
 	title: string;
 	author: string;
@@ -487,36 +615,50 @@ export async function adminCreateOfficialBook(input: {
 	pageCount: number;
 }): Promise<string> {
 	const sql = getDb();
-	if (!sql) throw new Error('Database not connected.');
+	if (!sql) throw new AppError('Database tidak terhubung.', 503);
 
-	const title = input.title.trim();
-	const pageCount = Math.max(1, Math.round(input.pageCount));
+	const title = input.title.trim().slice(0, 255);
+	const rawPages = Number(input.pageCount);
+	if (!title) throw new AppError('Judul buku wajib diisi.');
+	if (!Number.isFinite(rawPages) || rawPages < 1) {
+		throw new AppError('Jumlah halaman minimal 1.');
+	}
+	const pageCount = Math.min(50_000, Math.round(rawPages));
 	const cleanIsbn = input.isbn13?.replace(/\D/g, '') || null;
-	if (!title) throw new Error('Title is required.');
 	if (cleanIsbn && cleanIsbn.length !== 13) {
-		throw new Error('ISBN-13 must be exactly 13 digits.');
+		throw new AppError('ISBN-13 harus tepat 13 digit.');
 	}
 
-	const [bookMax] = await sql`SELECT COALESCE(MAX(SUBSTRING(bookid FROM 3)::int), 0) AS max_num FROM book`;
-	const bookId = `BK${String(Number(bookMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
-	const publisherId = await resolveOrCreatePublisher(input.publisher);
+	try {
+		return await sql.begin(async (rawTx) => {
+			const tx = rawTx as unknown as SqlClient;
+			const [bookMax] = await tx`SELECT COALESCE(MAX(SUBSTRING(bookid FROM 3)::int), 0) AS max_num FROM book`;
+			const bookId = `BK${String(Number(bookMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
+			const publisherId = await resolveOrCreatePublisher(tx, input.publisher);
 
-	await sql`
-		INSERT INTO book (bookid, publisherid, title, isbn13, pagecount, description, verificationstatus)
-		VALUES (${bookId}, ${publisherId}, ${title}, ${cleanIsbn}, ${pageCount}, ${input.genre.trim() || 'General'}, 'verified')
-	`;
+			await tx`
+				INSERT INTO book (bookid, publisherid, title, isbn13, pagecount, verificationstatus)
+				VALUES (${bookId}, ${publisherId}, ${title}, ${cleanIsbn}, ${pageCount}, 'verified')
+			`;
 
-	const authorId = await resolveOrCreateAuthor(input.author);
-	if (authorId) {
-		await sql`INSERT INTO book_author (bookid, authorid) VALUES (${bookId}, ${authorId}) ON CONFLICT DO NOTHING`;
+			const authorId = await resolveOrCreateAuthor(tx, input.author);
+			if (authorId) {
+				await tx`INSERT INTO book_author (bookid, authorid) VALUES (${bookId}, ${authorId}) ON CONFLICT DO NOTHING`;
+			}
+
+			const genreId = await resolveOrCreateGenre(tx, input.genre || 'General');
+			if (genreId) {
+				await tx`INSERT INTO book_genre (bookid, genreid) VALUES (${bookId}, ${genreId}) ON CONFLICT DO NOTHING`;
+			}
+
+			return bookId;
+		});
+	} catch (err) {
+		if (isPgErrorCode(err, '23505')) {
+			throw new AppError('ISBN-13 sudah digunakan oleh buku lain.', 409);
+		}
+		throw err;
 	}
-
-	const genreId = await resolveOrCreateGenre(input.genre);
-	if (genreId) {
-		await sql`INSERT INTO book_genre (bookid, genreid) VALUES (${bookId}, ${genreId}) ON CONFLICT DO NOTHING`;
-	}
-
-	return bookId;
 }
 
 export async function adminModerateBook(input: {
@@ -530,56 +672,88 @@ export async function adminModerateBook(input: {
 	pageCount?: number;
 }): Promise<void> {
 	const sql = getDb();
-	if (!sql) throw new Error('Database not connected.');
+	if (!sql) throw new AppError('Database tidak terhubung.', 503);
 
 	const bookId = input.bookId.trim();
 	const cleanIsbn =
 		input.isbn13 !== undefined ? input.isbn13.replace(/\D/g, '') || null : undefined;
 	if (cleanIsbn && cleanIsbn.length !== 13) {
-		throw new Error('ISBN-13 must be exactly 13 digits.');
+		throw new AppError('ISBN-13 harus tepat 13 digit.');
 	}
 
-	const publisherId = input.publisher ? await resolveOrCreatePublisher(input.publisher) : undefined;
-
-	await sql`
-		UPDATE book
-		SET
-			verificationstatus = ${input.verificationStatus},
-			title = COALESCE(${input.title?.trim() || null}, title),
-			pagecount = COALESCE(${input.pageCount ? Math.max(1, Math.round(input.pageCount)) : null}, pagecount),
-			publisherid = COALESCE(${publisherId ?? null}, publisherid),
-			description = COALESCE(${input.genre?.trim() || null}, description),
-			isbn13 = ${cleanIsbn !== undefined ? cleanIsbn : sql`isbn13`}
-		WHERE bookid = ${bookId}
-	`;
-
-	if (input.author) {
-		const authorId = await resolveOrCreateAuthor(input.author);
-		if (authorId) {
-			await sql`DELETE FROM book_author WHERE bookid = ${bookId}`;
-			await sql`INSERT INTO book_author (bookid, authorid) VALUES (${bookId}, ${authorId}) ON CONFLICT DO NOTHING`;
+	let safePageCount: number | null = null;
+	if (input.pageCount !== undefined) {
+		const rawPages = Number(input.pageCount);
+		if (!Number.isFinite(rawPages) || rawPages < 1) {
+			throw new AppError('Jumlah halaman minimal 1.');
 		}
+		safePageCount = Math.min(50_000, Math.round(rawPages));
 	}
 
-	if (input.genre) {
-		const genreId = await resolveOrCreateGenre(input.genre);
-		if (genreId) {
-			await sql`DELETE FROM book_genre WHERE bookid = ${bookId}`;
-			await sql`INSERT INTO book_genre (bookid, genreid) VALUES (${bookId}, ${genreId}) ON CONFLICT DO NOTHING`;
+	try {
+		await sql.begin(async (rawTx) => {
+			const tx = rawTx as unknown as SqlClient;
+			const publisherId = input.publisher
+				? await resolveOrCreatePublisher(tx, input.publisher)
+				: undefined;
+			const nextTitle = input.title?.trim().slice(0, 255) || null;
+
+			await tx`
+				UPDATE book
+				SET
+					verificationstatus = ${input.verificationStatus},
+					title = COALESCE(${nextTitle}, title),
+					pagecount = COALESCE(${safePageCount}, pagecount),
+					publisherid = COALESCE(${publisherId ?? null}, publisherid),
+					isbn13 = ${cleanIsbn !== undefined ? cleanIsbn : tx`isbn13`}
+				WHERE bookid = ${bookId}
+			`;
+
+			// Clamp reader progress if admin reduced total page count
+			if (safePageCount !== null) {
+				await tx`
+					UPDATE user_book
+					SET currentpage = LEAST(currentpage, ${safePageCount})
+					WHERE bookid = ${bookId} AND currentpage > ${safePageCount}
+				`;
+			}
+
+			if (input.author) {
+				const authorId = await resolveOrCreateAuthor(tx, input.author);
+				if (authorId) {
+					await tx`DELETE FROM book_author WHERE bookid = ${bookId}`;
+					await tx`INSERT INTO book_author (bookid, authorid) VALUES (${bookId}, ${authorId}) ON CONFLICT DO NOTHING`;
+				}
+			}
+
+			if (input.genre) {
+				const genreId = await resolveOrCreateGenre(tx, input.genre);
+				if (genreId) {
+					await tx`DELETE FROM book_genre WHERE bookid = ${bookId}`;
+					await tx`INSERT INTO book_genre (bookid, genreid) VALUES (${bookId}, ${genreId}) ON CONFLICT DO NOTHING`;
+				}
+			}
+		});
+	} catch (err) {
+		if (isPgErrorCode(err, '23505')) {
+			throw new AppError('ISBN-13 sudah digunakan oleh buku lain.', 409);
 		}
+		throw err;
 	}
 }
 
 export async function adminDeleteBook(bookId: string): Promise<void> {
 	const sql = getDb();
-	if (!sql) throw new Error('Database not connected.');
+	if (!sql) throw new AppError('Database tidak terhubung.', 503);
 
 	const cleanBookId = bookId.trim();
-	if (!cleanBookId) throw new Error('bookId is required.');
+	if (!cleanBookId) throw new AppError('ID buku wajib diisi.');
 
-	// Remove user_book links first (user_book.bookID does not have ON DELETE CASCADE)
-	await sql`DELETE FROM user_book WHERE bookid = ${cleanBookId}`;
-	await sql`DELETE FROM book WHERE bookid = ${cleanBookId}`;
+	await sql.begin(async (rawTx) => {
+		const tx = rawTx as unknown as SqlClient;
+		await tx`DELETE FROM user_book WHERE bookid = ${cleanBookId}`;
+		await tx`DELETE FROM book WHERE bookid = ${cleanBookId}`;
+	});
 }
 
 export async function adminSetUserRole(
@@ -588,11 +762,11 @@ export async function adminSetUserRole(
 	actingAdminId: string
 ): Promise<void> {
 	const sql = getDb();
-	if (!sql) throw new Error('Database not connected.');
+	if (!sql) throw new AppError('Database tidak terhubung.', 503);
 
 	const cleanTarget = targetUserId.trim();
 	if (cleanTarget === actingAdminId.trim() && role !== 'admin') {
-		throw new Error('You cannot revoke your own admin access.');
+		throw new AppError('Kamu tidak dapat mencabut akses admin milikmu sendiri.');
 	}
 
 	await sql`
@@ -609,33 +783,46 @@ export async function adminCreateBadge(input: {
 	criteriaValue: number;
 }): Promise<string> {
 	const sql = getDb();
-	if (!sql) throw new Error('Database not connected.');
+	if (!sql) throw new AppError('Database tidak terhubung.', 503);
 
-	const badgeName = input.badgeName.trim();
-	const description = input.description.trim();
-	const criteriaValue = Math.max(1, Math.round(input.criteriaValue));
+	const badgeName = input.badgeName.trim().slice(0, 100);
+	const description = input.description.trim().slice(0, 500);
+	const rawVal = Number(input.criteriaValue);
 
 	if (!badgeName || !description) {
-		throw new Error('Badge name and description are required.');
+		throw new AppError('Nama dan deskripsi lencana wajib diisi.');
+	}
+	if (!Number.isFinite(rawVal) || rawVal < 1 || rawVal > 1_000_000) {
+		throw new AppError('Nilai target kriteria harus antara 1 hingga 1.000.000.');
 	}
 	if (!['streak_days', 'books_finished', 'pages_read'].includes(input.criteriaType)) {
-		throw new Error('Invalid criteria type.');
+		throw new AppError('Tipe kriteria tidak valid.');
 	}
+	const criteriaValue = Math.round(rawVal);
 
-	const [maxRow] = await sql`SELECT COALESCE(MAX(SUBSTRING(badgeid FROM 3)::int), 0) AS max_num FROM badge`;
-	const badgeId = `BD${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
-	const iconMap = { streak_days: 'flame', books_finished: 'book', pages_read: 'pages' } as const;
+	try {
+		return await sql.begin(async (rawTx) => {
+			const tx = rawTx as unknown as SqlClient;
+			const [maxRow] = await tx`SELECT COALESCE(MAX(SUBSTRING(badgeid FROM 3)::int), 0) AS max_num FROM badge`;
+			const badgeId = `BD${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
+			const iconMap = { streak_days: 'flame', books_finished: 'book', pages_read: 'pages' } as const;
 
-	await sql`
-		INSERT INTO badge (badgeid, badgename, description, iconurl, criteriatype, criteriavalue)
-		VALUES (${badgeId}, ${badgeName}, ${description}, ${iconMap[input.criteriaType]}, ${input.criteriaType}, ${criteriaValue})
-	`;
-
-	return badgeId;
+			await tx`
+				INSERT INTO badge (badgeid, badgename, description, iconurl, criteriatype, criteriavalue)
+				VALUES (${badgeId}, ${badgeName}, ${description}, ${iconMap[input.criteriaType]}, ${input.criteriaType}, ${criteriaValue})
+			`;
+			return badgeId;
+		});
+	} catch (err) {
+		if (isPgErrorCode(err, '23505')) {
+			throw new AppError('Lencana dengan nama atau kriteria yang sama sudah ada.', 409);
+		}
+		throw err;
+	}
 }
 
 export async function adminDeleteBadge(badgeId: string): Promise<void> {
 	const sql = getDb();
-	if (!sql) throw new Error('Database not connected.');
+	if (!sql) throw new AppError('Database tidak terhubung.', 503);
 	await sql`DELETE FROM badge WHERE badgeid = ${badgeId.trim()}`;
 }

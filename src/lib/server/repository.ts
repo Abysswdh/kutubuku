@@ -1,4 +1,6 @@
+import type postgres from 'postgres';
 import { getDb } from '$lib/server/db';
+import { AppError, isPgErrorCode } from '$lib/server/errors';
 import {
 	addBookToShelf as mockAddBook,
 	generateReadingSchedule as mockGenerateSchedule,
@@ -35,7 +37,25 @@ import type {
 	WeeklyPlanPreview
 } from '$lib/types';
 
+type SqlClient = postgres.Sql;
+
 const DEFAULT_USER_ID = 'US00000001';
+const VALID_UI_STATUSES: ReadonlySet<BookStatus> = new Set([
+	'reading',
+	'completed',
+	'want_to_read',
+	'paused',
+	'dropped'
+]);
+const VALID_DROP_REASONS: ReadonlySet<DropReason> = new Set([
+	'too_many_books',
+	'overwhelmed',
+	'lost_interest',
+	'other'
+]);
+
+const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 function mapDbStatusToUi(status: string): BookStatus {
 	if (status === 'finished') return 'completed';
@@ -44,15 +64,152 @@ function mapDbStatusToUi(status: string): BookStatus {
 	return 'want_to_read';
 }
 
-function mapUiStatusToDb(status: BookStatus): string {
+function mapUiStatusToDb(status: BookStatus): 'planned' | 'reading' | 'paused' | 'finished' | 'dropped' {
 	if (status === 'completed') return 'finished';
 	if (status === 'want_to_read') return 'planned';
-	return status;
+	if (status === 'paused' || status === 'dropped' || status === 'reading') return status;
+	return 'planned';
+}
+
+function emptyUserStats(userId: string): UserStats {
+	const nowIso = new Date().toISOString();
+	return {
+		id: userId,
+		streakDays: 0,
+		longestStreak: 0,
+		maxConcurrentBooks: 3,
+		lastReadDate: null,
+		totalXp: 0,
+		currentLevel: 1,
+		xpToNextLevel: 200,
+		todayPagesRead: 0,
+		createdAt: nowIso,
+		updatedAt: nowIso
+	};
+}
+
+function defaultDailyGoal(): DailyGoal {
+	const nowIso = new Date().toISOString();
+	return {
+		id: 'default',
+		targetPages: 20,
+		targetMinutes: null,
+		createdAt: nowIso,
+		updatedAt: nowIso
+	};
+}
+
+function defaultReadingChallenge(userId: string): ReadingChallenge {
+	return {
+		challengeId: 'default',
+		userId,
+		challengeYear: new Date().getFullYear(),
+		targetBooks: 12,
+		targetPages: 3600,
+		completedBooks: 0,
+		completedPages: 0
+	};
+}
+
+function defaultWeeklyPlan(): WeeklyPlanPreview {
+	return {
+		targetPagesPerDay: 20,
+		recommendedBookTitle: 'No active schedule yet',
+		rationale: 'Pick a book from your shelf below to generate a weekly reading schedule.',
+		projectedWeeklyPages: 0,
+		activeDaysOfWeek: [1, 2, 3, 4, 5, 6, 7]
+	};
+}
+
+// --- Internal Relational Helpers (transaction-compatible) ---
+
+async function upsertPublisherTx(tx: SqlClient, publisherName: string | undefined): Promise<string> {
+	const clean = (publisherName ?? '').trim().slice(0, 255) || 'Independent Press';
+	const [existing] = await tx`
+		SELECT publisherid FROM publisher WHERE LOWER(publishername) = ${clean.toLowerCase()} LIMIT 1
+	`;
+	if (existing?.publisherid) return String(existing.publisherid).trim();
+
+	const [maxRow] = await tx`
+		SELECT COALESCE(MAX(SUBSTRING(publisherid FROM 3)::int), 0) AS max_num FROM publisher
+	`;
+	const publisherId = `PU${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
+	await tx`INSERT INTO publisher (publisherid, publishername) VALUES (${publisherId}, ${clean})`;
+	return publisherId;
+}
+
+async function upsertAuthorTx(tx: SqlClient, authorName: string | undefined): Promise<string | null> {
+	const clean = (authorName ?? '').trim().slice(0, 100);
+	if (!clean || clean === 'Unknown Author') return null;
+
+	const [existing] = await tx`
+		SELECT authorid FROM author WHERE LOWER(authorname) = ${clean.toLowerCase()} LIMIT 1
+	`;
+	if (existing?.authorid) return String(existing.authorid).trim();
+
+	const [maxRow] = await tx`
+		SELECT COALESCE(MAX(SUBSTRING(authorid FROM 3)::int), 0) AS max_num FROM author
+	`;
+	const authorId = `AU${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
+	await tx`INSERT INTO author (authorid, authorname) VALUES (${authorId}, ${clean})`;
+	return authorId;
+}
+
+async function upsertGenreTx(tx: SqlClient, genreName: string | undefined): Promise<string | null> {
+	const clean = (genreName ?? '').trim().slice(0, 100);
+	if (!clean) return null;
+
+	const [existing] = await tx`
+		SELECT genreid FROM genre WHERE LOWER(genrename) = ${clean.toLowerCase()} LIMIT 1
+	`;
+	if (existing?.genreid) return String(existing.genreid).trim();
+
+	const [maxRow] = await tx`
+		SELECT COALESCE(MAX(SUBSTRING(genreid FROM 3)::int), 0) AS max_num FROM genre
+	`;
+	const genreId = `GN${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
+	await tx`INSERT INTO genre (genreid, genrename) VALUES (${genreId}, ${clean})`;
+	return genreId;
 }
 
 /**
+ * Evaluates all master achievement badges (`streak_days`, `books_finished`, `pages_read`)
+ * and inserts any newly earned rows into `user_badge`.
+ */
+async function evaluateAndAwardBadgesTx(tx: SqlClient, userId: string): Promise<void> {
+	await tx`
+		INSERT INTO user_badge (userid, badgeid)
+		SELECT ${userId}, b.badgeid
+		FROM badge b
+		CROSS JOIN (
+			SELECT
+				COALESCE(u.longeststreak, 0) AS max_streak,
+				(
+					SELECT COUNT(*)::int
+					FROM user_book ub
+					WHERE ub.userid = u.userid AND ub.status = 'finished'
+				) AS finished_books,
+				COALESCE((
+					SELECT SUM(pl.pagesread)::int
+					FROM progress_log pl
+					JOIN user_book ub ON ub.userbookid = pl.userbookid
+					WHERE ub.userid = u.userid
+				), 0) AS total_pages
+			FROM app_user u
+			WHERE u.userid = ${userId}
+		) stats
+		WHERE (b.criteriatype = 'streak_days' AND stats.max_streak >= b.criteriavalue)
+		   OR (b.criteriatype = 'books_finished' AND stats.finished_books >= b.criteriavalue)
+		   OR (b.criteriatype = 'pages_read' AND stats.total_pages >= b.criteriavalue)
+		ON CONFLICT (userid, badgeid) DO NOTHING
+	`;
+}
+
+// --- Server Reads ---
+
+/**
  * Fetches all books on the user's shelf by joining `user_book`, `book`, `publisher`, `book_author`, `author`, `book_genre`, `genre`.
- * Falls back to `mock.ts` if `DATABASE_URL` is not configured.
+ * Uses `mock.ts` only when `DATABASE_URL` is not configured.
  */
 export async function fetchBooks(userId = DEFAULT_USER_ID): Promise<Book[]> {
 	const sql = getDb();
@@ -110,19 +267,24 @@ export async function fetchBooks(userId = DEFAULT_USER_ID): Promise<Book[]> {
 			updatedAt: new Date(r.addedAt).toISOString()
 		}));
 	} catch (err) {
-		console.warn('[kutubuku/db] Falling back to mock books:', err);
-		return mockGetBooks();
+		console.error('[kutubuku/db] Failed to fetch books:', err);
+		return [];
 	}
 }
 
 export async function fetchBookById(bookId: string, userId = DEFAULT_USER_ID): Promise<Book | undefined> {
 	const books = await fetchBooks(userId);
-	return books.find((b) => b.id === bookId || b.userBookId === bookId) ?? (getDb() ? undefined : mockGetBookById(bookId));
-}
-
-export async function fetchCurrentlyReading(userId = DEFAULT_USER_ID): Promise<Book | undefined> {
-	const books = await fetchBooks(userId);
-	return books.find((b) => b.status === 'reading');
+	const cleanId = bookId.trim();
+	const activeMatch = books.find(
+		(b) =>
+			(b.id === cleanId || b.userBookId === cleanId) &&
+			(b.status === 'reading' || b.status === 'want_to_read' || b.status === 'paused')
+	);
+	if (activeMatch) return activeMatch;
+	return (
+		books.find((b) => b.id === cleanId || b.userBookId === cleanId) ??
+		(getDb() ? undefined : mockGetBookById(cleanId))
+	);
 }
 
 export async function fetchUserStats(userId = DEFAULT_USER_ID): Promise<UserStats> {
@@ -134,7 +296,11 @@ export async function fetchUserStats(userId = DEFAULT_USER_ID): Promise<UserStat
 			SELECT
 				u.userid AS "userId",
 				u.username AS "userName",
-				u.currentstreak AS "currentStreak",
+				CASE
+					WHEN u.lastactivitydate >= (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date - 1
+						THEN u.currentstreak
+					ELSE 0
+				END AS "currentStreak",
 				u.longeststreak AS "longestStreak",
 				u.maxconcurrentbooks AS "maxConcurrentBooks",
 				u.lastactivitydate AS "lastActivityDate",
@@ -143,7 +309,8 @@ export async function fetchUserStats(userId = DEFAULT_USER_ID): Promise<UserStat
 					SELECT SUM(pl.pagesread)
 					FROM progress_log pl
 					JOIN user_book ub ON ub.userbookid = pl.userbookid
-					WHERE ub.userid = u.userid AND pl.logdate = CURRENT_DATE
+					WHERE ub.userid = u.userid
+					  AND pl.logdate = (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date
 				), 0) AS "todayPagesRead",
 				COALESCE((
 					SELECT SUM(pl.pagesread * 1 + 10)
@@ -156,7 +323,7 @@ export async function fetchUserStats(userId = DEFAULT_USER_ID): Promise<UserStat
 			LIMIT 1
 		`;
 
-		if (!user) return mockGetUserStats();
+		if (!user) return emptyUserStats(userId);
 
 		const totalXp = Number(user.totalXp) || 0;
 		const currentLevel = Math.floor(totalXp / 200) + 1;
@@ -178,8 +345,8 @@ export async function fetchUserStats(userId = DEFAULT_USER_ID): Promise<UserStat
 			updatedAt: new Date().toISOString()
 		};
 	} catch (err) {
-		console.warn('[kutubuku/db] Falling back to mock userStats:', err);
-		return mockGetUserStats();
+		console.error('[kutubuku/db] Failed to fetch userStats:', err);
+		return emptyUserStats(userId);
 	}
 }
 
@@ -192,20 +359,13 @@ export async function fetchDailyGoal(userId = DEFAULT_USER_ID): Promise<DailyGoa
 			SELECT rs.scheduleid AS "id", rs.pagesperdaytarget AS "targetPages", rs.createdat AS "createdAt"
 			FROM reading_schedule rs
 			JOIN user_book ub ON ub.userbookid = rs.userbookid
-			WHERE ub.userid = ${userId} AND rs.status = 'active'
+			WHERE ub.userid = ${userId}
+			  AND rs.status = 'active'
+			  AND ub.status IN ('reading', 'planned', 'paused')
 			ORDER BY rs.createdat DESC
 			LIMIT 1
 		`;
-		const nowIso = new Date().toISOString();
-		if (!sched) {
-			return {
-				id: 'default',
-				targetPages: 20,
-				targetMinutes: null,
-				createdAt: nowIso,
-				updatedAt: nowIso
-			};
-		}
+		if (!sched) return defaultDailyGoal();
 		return {
 			id: String(sched.id).trim(),
 			targetPages: Number(sched.targetPages),
@@ -213,8 +373,9 @@ export async function fetchDailyGoal(userId = DEFAULT_USER_ID): Promise<DailyGoa
 			createdAt: new Date(sched.createdAt).toISOString(),
 			updatedAt: new Date(sched.createdAt).toISOString()
 		};
-	} catch {
-		return mockGetDailyGoal();
+	} catch (err) {
+		console.error('[kutubuku/db] Failed to fetch dailyGoal:', err);
+		return defaultDailyGoal();
 	}
 }
 
@@ -230,24 +391,26 @@ export async function fetchReadingChallenge(userId = DEFAULT_USER_ID): Promise<R
 				rc.challengeyear AS "challengeYear",
 				COALESCE(rc.targetbooks, 12) AS "targetBooks",
 				COALESCE(rc.targetpages, 3600) AS "targetPages",
-				(SELECT COUNT(*) FROM user_book ub WHERE ub.userid = rc.userid AND ub.status = 'finished') AS "completedBooks",
-				COALESCE((SELECT SUM(ub.currentpage) FROM user_book ub WHERE ub.userid = rc.userid), 0) AS "completedPages"
+				(
+					SELECT COUNT(*)::int
+					FROM user_book ub
+					WHERE ub.userid = rc.userid
+					  AND ub.status = 'finished'
+					  AND EXTRACT(YEAR FROM COALESCE(ub.enddate, ub.startdate, ub.addedat::date)) = rc.challengeyear
+				) AS "completedBooks",
+				COALESCE((
+					SELECT SUM(pl.pagesread)::int
+					FROM progress_log pl
+					JOIN user_book ub ON ub.userbookid = pl.userbookid
+					WHERE ub.userid = rc.userid
+					  AND EXTRACT(YEAR FROM pl.logdate) = rc.challengeyear
+				), 0) AS "completedPages"
 			FROM reading_challenge rc
 			WHERE rc.userid = ${userId}
 			ORDER BY rc.challengeyear DESC
 			LIMIT 1
 		`;
-		if (!row) {
-			return {
-				challengeId: 'default',
-				userId,
-				challengeYear: new Date().getFullYear(),
-				targetBooks: 12,
-				targetPages: 3600,
-				completedBooks: 0,
-				completedPages: 0
-			};
-		}
+		if (!row) return defaultReadingChallenge(userId);
 		return {
 			challengeId: String(row.challengeId).trim(),
 			userId: String(row.userId).trim(),
@@ -257,8 +420,9 @@ export async function fetchReadingChallenge(userId = DEFAULT_USER_ID): Promise<R
 			completedBooks: Number(row.completedBooks),
 			completedPages: Number(row.completedPages)
 		};
-	} catch {
-		return mockGetReadingChallenge();
+	} catch (err) {
+		console.error('[kutubuku/db] Failed to fetch readingChallenge:', err);
+		return defaultReadingChallenge(userId);
 	}
 }
 
@@ -280,7 +444,6 @@ export async function fetchBadges(userId = DEFAULT_USER_ID): Promise<Badge[]> {
 			LEFT JOIN user_badge ub ON ub.badgeid = b.badgeid AND ub.userid = ${userId}
 			ORDER BY b.badgeid ASC
 		`;
-		if (rows.length === 0) return [];
 		return rows.map((r) => ({
 			id: String(r.id).trim(),
 			title: r.title,
@@ -291,8 +454,9 @@ export async function fetchBadges(userId = DEFAULT_USER_ID): Promise<Badge[]> {
 			isUnlocked: Boolean(r.unlockedAt),
 			unlockedAt: r.unlockedAt ? new Date(r.unlockedAt).toISOString().split('T')[0] : undefined
 		}));
-	} catch {
-		return mockGetBadges();
+	} catch (err) {
+		console.error('[kutubuku/db] Failed to fetch badges:', err);
+		return [];
 	}
 }
 
@@ -301,6 +465,7 @@ export async function fetchSessionsForBook(bookId: string, userId = DEFAULT_USER
 	if (!sql) return mockGetSessionsForBook(bookId);
 
 	try {
+		const cleanId = bookId.trim();
 		const rows = await sql`
 			SELECT
 				pl.progresslogid AS "id",
@@ -314,10 +479,9 @@ export async function fetchSessionsForBook(bookId: string, userId = DEFAULT_USER
 				pl.createdat AS "createdAt"
 			FROM progress_log pl
 			JOIN user_book ub ON ub.userbookid = pl.userbookid
-			WHERE ub.userid = ${userId} AND (TRIM(ub.bookid) = ${bookId} OR TRIM(ub.userbookid) = ${bookId})
+			WHERE ub.userid = ${userId} AND (ub.bookid = ${cleanId} OR ub.userbookid = ${cleanId})
 			ORDER BY pl.logdate DESC, pl.createdat DESC
 		`;
-		if (rows.length === 0) return [];
 		return rows.map((r) => ({
 			id: String(r.id).trim(),
 			bookId: String(r.bookId).trim(),
@@ -330,8 +494,9 @@ export async function fetchSessionsForBook(bookId: string, userId = DEFAULT_USER
 			loggedAt: new Date(r.loggedAt).toISOString().split('T')[0],
 			createdAt: new Date(r.createdAt).toISOString()
 		}));
-	} catch {
-		return mockGetSessionsForBook(bookId);
+	} catch (err) {
+		console.error('[kutubuku/db] Failed to fetch book sessions:', err);
+		return [];
 	}
 }
 
@@ -357,7 +522,6 @@ export async function fetchRecentSessions(limit = 5, userId = DEFAULT_USER_ID): 
 			ORDER BY pl.logdate DESC, pl.createdat DESC
 			LIMIT ${limit}
 		`;
-		if (rows.length === 0) return [];
 		return rows.map((r) => ({
 			id: String(r.id).trim(),
 			bookId: String(r.bookId).trim(),
@@ -370,13 +534,11 @@ export async function fetchRecentSessions(limit = 5, userId = DEFAULT_USER_ID): 
 			loggedAt: new Date(r.loggedAt).toISOString().split('T')[0],
 			createdAt: new Date(r.createdAt).toISOString()
 		}));
-	} catch {
-		return mockGetRecentSessions(limit);
+	} catch (err) {
+		console.error('[kutubuku/db] Failed to fetch recent sessions:', err);
+		return [];
 	}
 }
-
-const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 export interface ReadingPrediction {
 	remainingPages: number;
@@ -388,8 +550,8 @@ export interface ReadingPrediction {
 }
 
 /**
- * Computes 14-day moving average reading prediction inline without requiring
- * a custom stored PostgreSQL function in Supabase.
+ * Computes 14-day moving average reading prediction inline in the user's timezone
+ * without requiring a custom stored PostgreSQL function in Supabase.
  */
 export async function fetchReadingPrediction(
 	userBookId: string,
@@ -402,7 +564,10 @@ export async function fetchReadingPrediction(
 	try {
 		const [row] = await sql`
 			WITH today_ref AS (
-				SELECT (NOW() AT TIME ZONE 'Asia/Jakarta')::date AS today
+				SELECT (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date AS today
+				FROM app_user u
+				WHERE u.userid = ${userId}
+				LIMIT 1
 			),
 			book_data AS (
 				SELECT
@@ -411,7 +576,7 @@ export async function fetchReadingPrediction(
 					GREATEST(b.pagecount - ub.currentpage, 0)::int AS remaining
 				FROM user_book ub
 				JOIN book b ON ub.bookid = b.bookid
-				WHERE TRIM(ub.userbookid) = ${cleanUserBookId}
+				WHERE ub.userbookid = ${cleanUserBookId}
 				  AND ub.userid = ${userId}
 				LIMIT 1
 			),
@@ -419,7 +584,7 @@ export async function fetchReadingPrediction(
 				SELECT MIN(pl.logdate) AS first_date
 				FROM progress_log pl
 				CROSS JOIN today_ref tr
-				WHERE TRIM(pl.userbookid) = ${cleanUserBookId}
+				WHERE pl.userbookid = ${cleanUserBookId}
 				  AND pl.logdate <= tr.today
 			),
 			reading_period AS (
@@ -442,7 +607,7 @@ export async function fetchReadingPrediction(
 					rp.today
 				FROM reading_period rp
 				LEFT JOIN progress_log pl
-					ON TRIM(pl.userbookid) = ${cleanUserBookId}
+					ON pl.userbookid = ${cleanUserBookId}
 					AND pl.logdate BETWEEN rp.period_start AND rp.today
 				GROUP BY rp.observation_days, rp.today
 			),
@@ -492,7 +657,7 @@ export async function fetchReadingPrediction(
 			predictedFinishDate: row.predicted_finish_date as string | null
 		};
 	} catch (err) {
-		console.warn('[kutubuku/db] Failed to compute reading prediction:', err);
+		console.error('[kutubuku/db] Failed to compute reading prediction:', err);
 		return null;
 	}
 }
@@ -514,7 +679,7 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 					SELECT COUNT(*)::int
 					FROM generate_series(
 						GREATEST(
-							(NOW() AT TIME ZONE 'Asia/Jakarta')::date + 1,
+							(NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date + 1,
 							rs.startdate
 						)::timestamp,
 						rs.targetfinishdate::timestamp,
@@ -524,8 +689,7 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 						SELECT 1
 						FROM schedule_reading_day srd
 						WHERE srd.scheduleid = rs.scheduleid
-						AND srd.dayofweek =
-							EXTRACT(ISODOW FROM d.read_date)
+						  AND srd.dayofweek = EXTRACT(ISODOW FROM d.read_date)
 					)
 					OR NOT EXISTS (
 						SELECT 1
@@ -537,28 +701,23 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 					SELECT COUNT(DISTINCT pl.logdate)::int
 					FROM progress_log pl
 					WHERE pl.userbookid = ub.userbookid
-					AND pl.logdate BETWEEN
-						(NOW() AT TIME ZONE 'Asia/Jakarta')::date - 13
-						AND (NOW() AT TIME ZONE 'Asia/Jakarta')::date
+					  AND pl.logdate BETWEEN
+						(NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date - 13
+						AND (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date
 				) AS "historyDays",
 				TO_CHAR(rs.targetfinishdate, 'YYYY-MM-DD') AS "targetFinishDate"
 			FROM reading_schedule rs
 			JOIN user_book ub ON ub.userbookid = rs.userbookid
+			JOIN app_user u ON u.userid = ub.userid
 			JOIN book b ON b.bookid = ub.bookid
-			WHERE ub.userid = ${userId} AND rs.status = 'active'
+			WHERE ub.userid = ${userId}
+			  AND rs.status = 'active'
+			  AND ub.status IN ('reading', 'planned', 'paused')
 			ORDER BY rs.createdat DESC
 			LIMIT 1
 		`;
 
-		if (!sched) {
-			return {
-				targetPagesPerDay: 20,
-				recommendedBookTitle: 'No active schedule yet',
-				rationale: 'Pick a book from your shelf below to generate a weekly reading schedule.',
-				projectedWeeklyPages: 0,
-				activeDaysOfWeek: [1, 2, 3, 4, 5, 6, 7]
-			};
-		}
+		if (!sched) return defaultWeeklyPlan();
 
 		const scheduleId = String(sched.scheduleId).trim();
 		const userBookId = String(sched.userBookId).trim();
@@ -598,14 +757,8 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 			activeDaysOfWeek: activeDays
 		};
 	} catch (err) {
-		console.warn('[kutubuku/db] Failed to fetch weekly plan:', err);
-		return {
-			targetPagesPerDay: 20,
-			recommendedBookTitle: 'No active schedule yet',
-			rationale: 'Pick a book from your shelf below to generate a weekly reading schedule.',
-			projectedWeeklyPages: 0,
-			activeDaysOfWeek: [1, 2, 3, 4, 5, 6, 7]
-		};
+		console.error('[kutubuku/db] Failed to fetch weekly plan:', err);
+		return defaultWeeklyPlan();
 	}
 }
 
@@ -614,20 +767,48 @@ export async function fetchScheduleDays(userId = DEFAULT_USER_ID): Promise<Sched
 	if (!sql) return mockGetScheduleDays();
 
 	try {
+		// Mark overdue pending schedule days as missed in the user's local timezone
+		await sql`
+			UPDATE schedule_day sd
+			SET status = 'missed'
+			FROM reading_schedule rs
+			JOIN user_book ub ON ub.userbookid = rs.userbookid
+			JOIN app_user u ON u.userid = ub.userid
+			WHERE sd.scheduleid = rs.scheduleid
+			  AND ub.userid = ${userId}
+			  AND rs.status = 'active'
+			  AND sd.status = 'pending'
+			  AND sd.scheduleddate < (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date
+		`;
+
+		// Scope strictly to the user's primary active schedule so multiple books never mix
 		const rows = await sql`
+			WITH primary_sched AS (
+				SELECT
+					rs.scheduleid,
+					b.title AS book_title,
+					(NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date AS user_today
+				FROM reading_schedule rs
+				JOIN user_book ub ON ub.userbookid = rs.userbookid
+				JOIN app_user u ON u.userid = ub.userid
+				JOIN book b ON b.bookid = ub.bookid
+				WHERE ub.userid = ${userId}
+				  AND rs.status = 'active'
+				  AND ub.status IN ('reading', 'planned', 'paused')
+				ORDER BY rs.createdat DESC
+				LIMIT 1
+			)
 			SELECT
 				sd.scheduledayid AS "scheduleDayId",
 				sd.scheduleid AS "scheduleId",
 				TO_CHAR(sd.scheduleddate, 'YYYY-MM-DD') AS "scheduledDate",
 				EXTRACT(DOW FROM sd.scheduleddate)::int AS "dow",
-				b.title AS "bookTitle",
+				ps.book_title AS "bookTitle",
 				sd.targetpages AS "targetPages",
 				sd.status
 			FROM schedule_day sd
-			JOIN reading_schedule rs ON rs.scheduleid = sd.scheduleid
-			JOIN user_book ub ON ub.userbookid = rs.userbookid
-			JOIN book b ON b.bookid = ub.bookid
-			WHERE ub.userid = ${userId} AND rs.status = 'active'
+			JOIN primary_sched ps ON ps.scheduleid = sd.scheduleid
+			WHERE sd.scheduleddate >= ps.user_today - 7
 			ORDER BY sd.scheduleddate ASC
 			LIMIT 14
 		`;
@@ -642,7 +823,7 @@ export async function fetchScheduleDays(userId = DEFAULT_USER_ID): Promise<Sched
 			status: r.status as ScheduleDayItem['status']
 		}));
 	} catch (err) {
-		console.warn('[kutubuku/db] Failed to fetch schedule days:', err);
+		console.error('[kutubuku/db] Failed to fetch schedule days:', err);
 		return [];
 	}
 }
@@ -653,11 +834,23 @@ export async function fetchWeekDays(userId = DEFAULT_USER_ID): Promise<WeekDayLo
 
 	try {
 		const rows = await sql`
+			WITH today_ref AS (
+				SELECT COALESCE(
+					(
+						SELECT (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date
+						FROM app_user u
+						WHERE u.userid = ${userId}
+						LIMIT 1
+					),
+					(NOW() AT TIME ZONE 'Asia/Jakarta')::date
+				) AS today
+			)
 			SELECT
 				TO_CHAR(d::date, 'YYYY-MM-DD') AS "date",
 				EXTRACT(DOW FROM d::date)::int AS "dow",
 				COALESCE(SUM(pl.pagesread), 0)::int AS "pagesRead"
-			FROM generate_series(CURRENT_DATE - INTERVAL '6 days', CURRENT_DATE, '1 day') AS d
+			FROM today_ref tr
+			CROSS JOIN LATERAL generate_series(tr.today - INTERVAL '6 days', tr.today, '1 day') AS d
 			LEFT JOIN progress_log pl
 				ON pl.logdate = d::date
 				AND pl.userbookid IN (SELECT userbookid FROM user_book WHERE userid = ${userId})
@@ -678,59 +871,158 @@ export async function fetchWeekDays(userId = DEFAULT_USER_ID): Promise<WeekDayLo
 			};
 		});
 	} catch (err) {
-		console.warn('[kutubuku/db] Failed to fetch week days:', err);
-		return mockGetWeekDays();
+		console.error('[kutubuku/db] Failed to fetch week days:', err);
+		return [];
 	}
 }
 
-// --- Server Mutations (writes to both Mock and DB if connected) ---
+// --- Server Mutations ---
 
 export async function createBookOnShelf(
 	input: AddBookInput,
 	userId = DEFAULT_USER_ID
 ): Promise<Book> {
-	const cleanIsbn = input.isbn13 ? input.isbn13.replace(/\D/g, '') : '';
-	if (cleanIsbn.length > 0 && cleanIsbn.length !== 13) {
-		throw new Error('ISBN-13 must be exactly 13 digits (or leave blank).');
+	const title = String(input.title ?? '').trim().slice(0, 255);
+	if (!title) {
+		throw new AppError('Judul buku wajib diisi.');
 	}
 
-	const created = mockAddBook({ ...input, isbn13: cleanIsbn || undefined });
+	const rawPages = Number(input.totalPages);
+	if (!Number.isFinite(rawPages) || rawPages < 1) {
+		throw new AppError('Total halaman minimal 1.');
+	}
+	const totalPages = Math.min(50_000, Math.round(rawPages));
+
+	const cleanIsbn = input.isbn13 ? String(input.isbn13).replace(/\D/g, '') : '';
+	if (cleanIsbn.length > 0 && cleanIsbn.length !== 13) {
+		throw new AppError('ISBN-13 harus tepat 13 digit (atau kosongkan).');
+	}
+
+	const requestedStatus: BookStatus = VALID_UI_STATUSES.has(input.status)
+		? input.status
+		: 'want_to_read';
+	const authorName = String(input.author ?? '').trim().slice(0, 100) || 'Unknown Author';
+	const publisherName = String(input.publisher ?? '').trim().slice(0, 255) || 'Independent Press';
+	const genreName = String(input.genre ?? '').trim().slice(0, 100) || 'General';
+
 	const sql = getDb();
-	if (!sql) return created;
+	if (!sql) {
+		return mockAddBook({
+			...input,
+			title,
+			author: authorName,
+			publisher: publisherName,
+			genre: genreName,
+			totalPages,
+			isbn13: cleanIsbn || undefined,
+			status: requestedStatus
+		});
+	}
 
 	try {
-		const [bookMax] = await sql`SELECT COALESCE(MAX(SUBSTRING(bookid FROM 3)::int), 0) AS max_num FROM book`;
-		const bookId = `BK${String(Number(bookMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
-		const [ubMax] = await sql`SELECT COALESCE(MAX(SUBSTRING(userbookid FROM 3)::int), 0) AS max_num FROM user_book`;
-		const userBookId = `UB${String(Number(ubMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
-		const dbStatus = mapUiStatusToDb(created.status);
+		return await sql.begin(async (rawTx) => {
+			const tx = rawTx as unknown as SqlClient;
 
-		await sql`
-			INSERT INTO book (bookid, publisherid, title, isbn13, pagecount, description, verificationstatus)
-			VALUES (${bookId}, 'PU00000001', ${created.title}, ${cleanIsbn || null}, ${created.totalPages}, ${created.genre ?? 'General'}, 'pending')
-		`;
-
-		if (created.author && created.author !== 'Unknown Author') {
-			const [existingAuthor] = await sql`
-				SELECT authorid FROM author WHERE LOWER(authorname) = ${created.author.toLowerCase()} LIMIT 1
+			const [userCtx] = await tx`
+				SELECT
+					u.maxconcurrentbooks AS "maxConcurrentBooks",
+					TO_CHAR((NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date, 'YYYY-MM-DD') AS "todayStr",
+					(
+						SELECT COUNT(*)::int
+						FROM user_book ub
+						WHERE ub.userid = u.userid AND ub.status = 'reading'
+					) AS "activeReadingCount"
+				FROM app_user u
+				WHERE u.userid = ${userId}
+				LIMIT 1
 			`;
-			let authorId = existingAuthor?.authorid ? String(existingAuthor.authorid).trim() : null;
-			if (!authorId) {
-				const [auMax] = await sql`SELECT COALESCE(MAX(SUBSTRING(authorid FROM 3)::int), 0) AS max_num FROM author`;
-				authorId = `AU${String(Number(auMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
-				await sql`INSERT INTO author (authorid, authorname) VALUES (${authorId}, ${created.author})`;
-			}
-			await sql`INSERT INTO book_author (bookid, authorid) VALUES (${bookId}, ${authorId}) ON CONFLICT DO NOTHING`;
-		}
 
-		await sql`
-			INSERT INTO user_book (userbookid, userid, bookid, status, currentpage, startdate)
-			VALUES (${userBookId}, ${userId}, ${bookId}, ${dbStatus}, 0, ${dbStatus === 'reading' ? new Date().toISOString().split('T')[0] : null})
-		`;
-		return { ...created, id: bookId, userBookId };
+			const maxConcurrent = Number(userCtx?.maxConcurrentBooks ?? 3);
+			const activeReadingCount = Number(userCtx?.activeReadingCount ?? 0);
+			const todayStr = String(userCtx?.todayStr ?? new Date().toISOString().split('T')[0]);
+
+			let effectiveUiStatus: BookStatus = requestedStatus;
+			if (effectiveUiStatus === 'reading' && activeReadingCount >= maxConcurrent) {
+				effectiveUiStatus = 'want_to_read';
+			}
+			const dbStatus = mapUiStatusToDb(effectiveUiStatus);
+
+			const publisherId = await upsertPublisherTx(tx, publisherName);
+			const authorId = await upsertAuthorTx(tx, authorName);
+			const genreId = await upsertGenreTx(tx, genreName);
+
+			const [bookMax] = await tx`
+				SELECT COALESCE(MAX(SUBSTRING(bookid FROM 3)::int), 0) AS max_num FROM book
+			`;
+			const bookId = `BK${String(Number(bookMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
+
+			const [ubMax] = await tx`
+				SELECT COALESCE(MAX(SUBSTRING(userbookid FROM 3)::int), 0) AS max_num FROM user_book
+			`;
+			const userBookId = `UB${String(Number(ubMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
+
+			await tx`
+				INSERT INTO book (bookid, publisherid, title, isbn13, pagecount, verificationstatus)
+				VALUES (${bookId}, ${publisherId}, ${title}, ${cleanIsbn || null}, ${totalPages}, 'pending')
+			`;
+
+			if (authorId) {
+				await tx`
+					INSERT INTO book_author (bookid, authorid)
+					VALUES (${bookId}, ${authorId})
+					ON CONFLICT DO NOTHING
+				`;
+			}
+
+			if (genreId) {
+				await tx`
+					INSERT INTO book_genre (bookid, genreid)
+					VALUES (${bookId}, ${genreId})
+					ON CONFLICT DO NOTHING
+				`;
+			}
+
+			const initialPage = dbStatus === 'finished' ? totalPages : 0;
+			const startDate = dbStatus === 'reading' || dbStatus === 'finished' ? todayStr : null;
+			const endDate = dbStatus === 'finished' ? todayStr : null;
+			const dropReason = dbStatus === 'dropped' ? 'other' : null;
+
+			const [inserted] = await tx`
+				INSERT INTO user_book (userbookid, userid, bookid, status, currentpage, startdate, enddate, dropreason)
+				VALUES (${userBookId}, ${userId}, ${bookId}, ${dbStatus}, ${initialPage}, ${startDate}, ${endDate}, ${dropReason})
+				RETURNING addedat AS "addedAt"
+			`;
+
+			if (dbStatus === 'finished') {
+				await evaluateAndAwardBadgesTx(tx, userId);
+			}
+
+			const isoNow = inserted?.addedAt
+				? new Date(inserted.addedAt).toISOString()
+				: new Date().toISOString();
+
+			return {
+				id: bookId,
+				userBookId,
+				title,
+				author: authorName,
+				publisher: publisherName,
+				isbn13: cleanIsbn || undefined,
+				totalPages,
+				currentPage: initialPage,
+				status: effectiveUiStatus,
+				dropReason: dropReason as DropReason | null,
+				genre: genreName,
+				coverColor: '#0f766e',
+				createdAt: isoNow,
+				updatedAt: isoNow
+			};
+		});
 	} catch (err) {
-		console.warn('[kutubuku/db] Add book fallback to mock:', err);
-		return created;
+		if (isPgErrorCode(err, '23505')) {
+			throw new AppError('Buku dengan ISBN-13 ini sudah ada di katalog.', 409);
+		}
+		throw err;
 	}
 }
 
@@ -738,22 +1030,151 @@ export async function changeBookShelfStatus(
 	input: UpdateBookStatusInput,
 	userId = DEFAULT_USER_ID
 ): Promise<Book> {
-	const updated = mockUpdateBookStatus(input);
 	const sql = getDb();
-	if (!sql) return updated;
+	if (!sql) return mockUpdateBookStatus(input);
+
+	if (!VALID_UI_STATUSES.has(input.status)) {
+		throw new AppError('Status rak tidak valid.');
+	}
+
+	const dbStatus = mapUiStatusToDb(input.status);
+	const dropReason: DropReason | null =
+		dbStatus === 'dropped'
+			? input.dropReason && VALID_DROP_REASONS.has(input.dropReason)
+				? input.dropReason
+				: 'other'
+			: null;
+
+	const cleanTargetId = String(input.bookId ?? '').trim();
+	if (!cleanTargetId) {
+		throw new AppError('ID buku wajib diisi.');
+	}
 
 	try {
-		const dbStatus = mapUiStatusToDb(input.status);
-		const dropReason = input.status === 'dropped' ? (input.dropReason ?? 'other') : null;
-		await sql`
-			UPDATE user_book
-			SET status = ${dbStatus}, dropreason = ${dropReason}
-			WHERE userid = ${userId} AND (TRIM(bookid) = ${input.bookId} OR TRIM(userbookid) = ${input.bookId})
-		`;
+		return await sql.begin(async (rawTx) => {
+			const tx = rawTx as unknown as SqlClient;
+
+			const [row] = await tx`
+				SELECT
+					ub.userbookid AS "userBookId",
+					ub.bookid AS "bookId",
+					ub.status AS "oldStatus",
+					ub.currentpage AS "currentPage",
+					ub.addedat AS "addedAt",
+					b.title,
+					b.isbn13,
+					b.pagecount AS "totalPages",
+					p.publishername AS "publisher",
+					u.maxconcurrentbooks AS "maxConcurrentBooks",
+					TO_CHAR((NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date, 'YYYY-MM-DD') AS "todayStr",
+					COALESCE(
+						(SELECT string_agg(a.authorname, ', ')
+						 FROM book_author ba
+						 JOIN author a ON a.authorid = ba.authorid
+						 WHERE ba.bookid = b.bookid),
+						'Unknown Author'
+					) AS "author",
+					COALESCE(
+						(SELECT g.genrename
+						 FROM book_genre bg
+						 JOIN genre g ON g.genreid = bg.genreid
+						 WHERE bg.bookid = b.bookid
+						 LIMIT 1),
+						'General'
+					) AS "genre"
+				FROM user_book ub
+				JOIN book b ON b.bookid = ub.bookid
+				JOIN app_user u ON u.userid = ub.userid
+				LEFT JOIN publisher p ON p.publisherid = b.publisherid
+				WHERE ub.userid = ${userId}
+				  AND (ub.bookid = ${cleanTargetId} OR ub.userbookid = ${cleanTargetId})
+				ORDER BY
+					CASE WHEN ub.status IN ('reading', 'planned', 'paused') THEN 0 ELSE 1 END,
+					ub.addedat DESC
+				LIMIT 1
+				FOR UPDATE OF ub
+			`;
+
+			if (!row) {
+				throw new AppError('Buku tidak ditemukan di rakmu.', 404);
+			}
+
+			const userBookId = String(row.userBookId).trim();
+			const bookId = String(row.bookId).trim();
+			const totalPages = Number(row.totalPages);
+			const todayStr = String(row.todayStr);
+
+			if (dbStatus === 'reading' && row.oldStatus !== 'reading') {
+				const [cnt] = await tx`
+					SELECT COUNT(*)::int AS active_count
+					FROM user_book
+					WHERE userid = ${userId} AND status = 'reading'
+				`;
+				const maxConcurrent = Number(row.maxConcurrentBooks ?? 3);
+				if (Number(cnt?.active_count ?? 0) >= maxConcurrent) {
+					throw new AppError(
+						`Batas baca aktif (${maxConcurrent} buku) sudah penuh. Selesaikan, jeda, atau hentikan buku aktif terlebih dahulu.`
+					);
+				}
+			}
+
+			const nextPage = dbStatus === 'finished' ? totalPages : Number(row.currentPage);
+
+			await tx`
+				UPDATE user_book
+				SET
+					status = ${dbStatus},
+					dropreason = ${dropReason},
+					currentpage = ${nextPage},
+					startdate = CASE
+						WHEN ${dbStatus} IN ('reading', 'finished') THEN COALESCE(startdate, ${todayStr}::date)
+						ELSE startdate
+					END,
+					enddate = CASE
+						WHEN ${dbStatus} = 'finished' THEN GREATEST(COALESCE(startdate, ${todayStr}::date), ${todayStr}::date)
+						ELSE NULL
+					END
+				WHERE userbookid = ${userBookId}
+			`;
+
+			if (dbStatus === 'finished') {
+				await tx`
+					UPDATE reading_schedule
+					SET status = 'completed'
+					WHERE userbookid = ${userBookId} AND status = 'active'
+				`;
+				await evaluateAndAwardBadgesTx(tx, userId);
+			} else if (dbStatus === 'dropped') {
+				await tx`
+					UPDATE reading_schedule
+					SET status = 'cancelled'
+					WHERE userbookid = ${userBookId} AND status = 'active'
+				`;
+			}
+
+			return {
+				id: bookId,
+				userBookId,
+				title: row.title,
+				author: row.author,
+				publisher: row.publisher ?? undefined,
+				isbn13: row.isbn13 ? String(row.isbn13).trim() : undefined,
+				totalPages,
+				currentPage: nextPage,
+				status: mapDbStatusToUi(dbStatus),
+				dropReason,
+				genre: row.genre,
+				coverColor: '#0f766e',
+				createdAt: new Date(row.addedAt).toISOString(),
+				updatedAt: new Date().toISOString()
+			};
+		});
 	} catch (err) {
-		console.warn('[kutubuku/db] Update status fallback to mock:', err);
+		if (isPgErrorCode(err, '23505')) {
+			throw new AppError('Kamu sudah memiliki salinan aktif buku ini di rakmu.', 409);
+		}
+		throw err;
 	}
-	return updated;
 }
 
 export async function updateBookDetails(
@@ -767,66 +1188,183 @@ export async function updateBookDetails(
 	},
 	userId = DEFAULT_USER_ID
 ): Promise<void> {
-	const title = input.title.trim();
-	const author = input.author?.trim() || '';
-	const totalPages = Math.max(1, Math.round(input.totalPages));
-	const currentPage =
-		input.currentPage !== undefined
-			? Math.max(0, Math.min(totalPages, Math.round(input.currentPage)))
-			: undefined;
-	const genre = input.genre?.trim() || 'General';
+	const title = String(input.title ?? '').trim().slice(0, 255);
+	const author = input.author?.trim().slice(0, 100) || '';
+	const rawTotal = Number(input.totalPages);
 
-	if (!title) throw new Error('Book title is required.');
+	if (!title) throw new AppError('Judul buku wajib diisi.');
+	if (!Number.isFinite(rawTotal) || rawTotal < 1) {
+		throw new AppError('Total halaman minimal 1.');
+	}
+	const requestedTotalPages = Math.min(50_000, Math.round(rawTotal));
 
 	const sql = getDb();
 	if (!sql) return;
 
-	const [ub] = await sql`
-		SELECT ub.userbookid AS "userBookId", ub.bookid AS "bookId"
-		FROM user_book ub
-		WHERE ub.userid = ${userId} AND (TRIM(ub.bookid) = ${input.bookId} OR TRIM(ub.userbookid) = ${input.bookId})
-		LIMIT 1
-	`;
-	if (!ub) throw new Error('Book not found on your shelf.');
+	const cleanTargetId = String(input.bookId ?? '').trim();
 
-	const bookId = String(ub.bookId).trim();
+	await sql.begin(async (rawTx) => {
+		const tx = rawTx as unknown as SqlClient;
 
-	await sql`
-		UPDATE book
-		SET title = ${title}, pagecount = ${totalPages}, description = ${genre}
-		WHERE bookid = ${bookId}
-	`;
-
-	if (currentPage !== undefined) {
-		await sql`
-			UPDATE user_book
-			SET currentpage = ${currentPage}
-			WHERE userbookid = ${ub.userBookId}
+		const [ub] = await tx`
+			SELECT
+				ub.userbookid AS "userBookId",
+				ub.bookid AS "bookId",
+				ub.status AS "status",
+				ub.currentpage AS "currentPage",
+				b.title AS "existingTitle",
+				b.pagecount AS "existingPageCount",
+				COALESCE(b.verificationstatus, 'verified') AS "verificationStatus",
+				(SELECT COUNT(*)::int FROM user_book ub2 WHERE ub2.bookid = ub.bookid) AS "shelfCount",
+				COALESCE(
+					(SELECT string_agg(a.authorname, ', ')
+					 FROM book_author ba
+					 JOIN author a ON a.authorid = ba.authorid
+					 WHERE ba.bookid = b.bookid),
+					''
+				) AS "existingAuthor",
+				COALESCE(
+					(SELECT g.genrename
+					 FROM book_genre bg
+					 JOIN genre g ON g.genreid = bg.genreid
+					 WHERE bg.bookid = b.bookid
+					 LIMIT 1),
+					'General'
+				) AS "existingGenre",
+				TO_CHAR((NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date, 'YYYY-MM-DD') AS "todayStr"
+			FROM user_book ub
+			JOIN book b ON b.bookid = ub.bookid
+			JOIN app_user u ON u.userid = ub.userid
+			WHERE ub.userid = ${userId}
+			  AND (ub.bookid = ${cleanTargetId} OR ub.userbookid = ${cleanTargetId})
+			ORDER BY
+				CASE WHEN ub.status IN ('reading', 'planned', 'paused') THEN 0 ELSE 1 END,
+				ub.addedat DESC
+			LIMIT 1
+			FOR UPDATE OF ub
 		`;
-	}
+		if (!ub) throw new AppError('Buku tidak ditemukan di rakmu.', 404);
 
-	if (author) {
-		const [existingAuthor] = await sql`
-			SELECT authorid FROM author WHERE LOWER(authorname) = ${author.toLowerCase()} LIMIT 1
-		`;
-		let authorId = existingAuthor?.authorid ? String(existingAuthor.authorid).trim() : null;
-		if (!authorId) {
-			const [auMax] = await sql`SELECT COALESCE(MAX(SUBSTRING(authorid FROM 3)::int), 0) AS max_num FROM author`;
-			authorId = `AU${String(Number(auMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
-			await sql`INSERT INTO author (authorid, authorname) VALUES (${authorId}, ${author})`;
+		const bookId = String(ub.bookId).trim();
+		const userBookId = String(ub.userBookId).trim();
+		const todayStr = String(ub.todayStr);
+		const existingPageCount = Number(ub.existingPageCount);
+		const canEditMasterCatalog =
+			String(ub.verificationStatus) === 'pending' && Number(ub.shelfCount) <= 1;
+
+		const metadataChanged =
+			title !== String(ub.existingTitle) ||
+			requestedTotalPages !== existingPageCount ||
+			(Boolean(author) && author !== String(ub.existingAuthor)) ||
+			(input.genre !== undefined &&
+				(input.genre.trim() || 'General') !== String(ub.existingGenre));
+
+		if (!canEditMasterCatalog && metadataChanged && input.currentPage === undefined) {
+			throw new AppError(
+				'Metadata buku katalog terverifikasi hanya dapat diubah oleh admin. Kamu tetap bisa memperbarui halaman saat ini.'
+			);
 		}
-		await sql`DELETE FROM book_author WHERE bookid = ${bookId}`;
-		await sql`INSERT INTO book_author (bookid, authorid) VALUES (${bookId}, ${authorId}) ON CONFLICT DO NOTHING`;
-	}
+
+		const totalPages = canEditMasterCatalog ? requestedTotalPages : existingPageCount;
+		const currentPage =
+			input.currentPage !== undefined && Number.isFinite(Number(input.currentPage))
+				? Math.max(0, Math.min(totalPages, Math.round(Number(input.currentPage))))
+				: undefined;
+
+		if (canEditMasterCatalog) {
+			await tx`
+				UPDATE book
+				SET title = ${title}, pagecount = ${totalPages}
+				WHERE bookid = ${bookId}
+			`;
+
+			await tx`
+				UPDATE user_book
+				SET currentpage = LEAST(currentpage, ${totalPages})
+				WHERE bookid = ${bookId} AND currentpage > ${totalPages}
+			`;
+
+			if (author) {
+				const authorId = await upsertAuthorTx(tx, author);
+				if (authorId) {
+					await tx`DELETE FROM book_author WHERE bookid = ${bookId}`;
+					await tx`
+						INSERT INTO book_author (bookid, authorid)
+						VALUES (${bookId}, ${authorId})
+						ON CONFLICT DO NOTHING
+					`;
+				}
+			}
+
+			if (input.genre !== undefined) {
+				const genreId = await upsertGenreTx(tx, input.genre || 'General');
+				if (genreId) {
+					await tx`DELETE FROM book_genre WHERE bookid = ${bookId}`;
+					await tx`
+						INSERT INTO book_genre (bookid, genreid)
+						VALUES (${bookId}, ${genreId})
+						ON CONFLICT DO NOTHING
+					`;
+				}
+			}
+		}
+
+		const effectivePage =
+			currentPage !== undefined ? currentPage : Math.min(Number(ub.currentPage), totalPages);
+		let nextStatus = String(ub.status);
+		if (effectivePage >= totalPages && nextStatus !== 'finished') {
+			nextStatus = 'finished';
+		} else if (effectivePage < totalPages && nextStatus === 'finished') {
+			nextStatus = 'reading';
+		}
+
+		await tx`
+			UPDATE user_book
+			SET
+				currentpage = ${effectivePage},
+				status = ${nextStatus},
+				dropreason = CASE WHEN ${nextStatus} = 'dropped' THEN dropreason ELSE NULL END,
+				startdate = CASE
+					WHEN ${nextStatus} IN ('reading', 'finished') THEN COALESCE(startdate, ${todayStr}::date)
+					ELSE startdate
+				END,
+				enddate = CASE
+					WHEN ${nextStatus} = 'finished' THEN GREATEST(COALESCE(startdate, ${todayStr}::date), ${todayStr}::date)
+					ELSE NULL
+				END
+			WHERE userbookid = ${userBookId}
+		`;
+
+		if (nextStatus === 'finished') {
+			await tx`
+				UPDATE reading_schedule
+				SET status = 'completed'
+				WHERE userbookid = ${userBookId} AND status = 'active'
+			`;
+			await evaluateAndAwardBadgesTx(tx, userId);
+		}
+	});
 }
 
 export async function removeBookFromShelf(bookId: string, userId = DEFAULT_USER_ID): Promise<void> {
 	const sql = getDb();
 	if (!sql) return;
 
+	const cleanId = bookId.trim();
+	const [target] = await sql`
+		SELECT userbookid AS "userBookId"
+		FROM user_book
+		WHERE userid = ${userId} AND (bookid = ${cleanId} OR userbookid = ${cleanId})
+		ORDER BY
+			CASE WHEN status IN ('reading', 'planned', 'paused') THEN 0 ELSE 1 END,
+			addedat DESC
+		LIMIT 1
+	`;
+	if (!target) return;
+
 	await sql`
 		DELETE FROM user_book
-		WHERE userid = ${userId} AND (TRIM(bookid) = ${bookId} OR TRIM(userbookid) = ${bookId})
+		WHERE userid = ${userId} AND userbookid = ${String(target.userBookId).trim()}
 	`;
 }
 
@@ -837,103 +1375,127 @@ export async function createReadingSchedule(
 	const sql = getDb();
 	if (!sql) return mockGenerateSchedule(input);
 
-	const [ub] = await sql`
-		SELECT
-			ub.userbookid AS "userBookId",
-			ub.currentpage AS "currentPage",
-			b.bookid AS "bookId",
-			b.title,
-			b.pagecount AS "pageCount",
-			TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS "todayStr"
-		FROM user_book ub
-		JOIN book b ON b.bookid = ub.bookid
-		WHERE ub.userid = ${userId} AND (TRIM(ub.bookid) = ${input.bookId} OR TRIM(ub.userbookid) = ${input.bookId})
-		LIMIT 1
-	`;
-	if (!ub) {
-		throw new Error('Selected book not found on your shelf.');
+	const rawTarget = Number(input.targetPagesPerDay);
+	if (!Number.isFinite(rawTarget) || rawTarget < 1) {
+		throw new AppError('Target halaman harian minimal 1.');
 	}
+	const targetPages = Math.max(1, Math.min(500, Math.round(rawTarget)));
 
-	const userBookId = String(ub.userBookId).trim();
-	const targetPages = Math.max(1, Math.min(500, Math.round(input.targetPagesPerDay)));
-	const rawDays = (input.activeDaysOfWeek ?? [1, 2, 3, 4, 5, 6, 7])
-		.map((d) => Math.round(d))
-		.filter((d) => d >= 1 && d <= 7);
-	const activeDays = [...new Set(rawDays)].sort((a, b) => a - b);
-	if (activeDays.length === 0) activeDays.push(1, 2, 3, 4, 5, 6, 7);
+	const cleanTargetId = String(input.bookId ?? '').trim();
 
-	const remainingPages = Math.max(1, Number(ub.pageCount) - Number(ub.currentPage));
-	const sessionsNeeded = Math.ceil(remainingPages / targetPages);
+	return await sql.begin(async (rawTx) => {
+		const tx = rawTx as unknown as SqlClient;
 
-	const cursor = new Date(`${ub.todayStr}T00:00:00Z`);
-	// Start the reading schedule from tomorrow
-	cursor.setUTCDate(cursor.getUTCDate() + 1);
-	const upcomingDates: string[] = [];
-	let matchedCount = 0;
-	let finishDateStr = String(ub.todayStr);
-
-	for (let offset = 0; offset < 3650 && matchedCount < sessionsNeeded; offset++) {
-		const isoDay = cursor.getUTCDay() === 0 ? 7 : cursor.getUTCDay();
-		if (activeDays.includes(isoDay)) {
-			const isoDate = cursor.toISOString().split('T')[0];
-			if (upcomingDates.length < 7) {
-				upcomingDates.push(isoDate);
-			}
-			matchedCount++;
-			finishDateStr = isoDate;
+		const [ub] = await tx`
+			SELECT
+				ub.userbookid AS "userBookId",
+				ub.currentpage AS "currentPage",
+				ub.status AS "status",
+				b.bookid AS "bookId",
+				b.title,
+				b.pagecount AS "pageCount",
+				TO_CHAR((NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date, 'YYYY-MM-DD') AS "todayStr"
+			FROM user_book ub
+			JOIN book b ON b.bookid = ub.bookid
+			JOIN app_user u ON u.userid = ub.userid
+			WHERE ub.userid = ${userId}
+			  AND (ub.bookid = ${cleanTargetId} OR ub.userbookid = ${cleanTargetId})
+			ORDER BY
+				CASE WHEN ub.status IN ('reading', 'planned', 'paused') THEN 0 ELSE 1 END,
+				ub.addedat DESC
+			LIMIT 1
+		`;
+		if (!ub) {
+			throw new AppError('Buku pilihan tidak ditemukan di rakmu.', 404);
 		}
+		if (ub.status === 'finished' || ub.status === 'dropped') {
+			throw new AppError('Tidak dapat membuat jadwal untuk buku yang sudah selesai atau dihentikan.');
+		}
+
+		const userBookId = String(ub.userBookId).trim();
+		const remainingPages = Number(ub.pageCount) - Number(ub.currentPage);
+		if (remainingPages <= 0) {
+			throw new AppError('Buku ini tidak memiliki sisa halaman untuk dijadwalkan.');
+		}
+
+		const rawDays = (input.activeDaysOfWeek ?? [1, 2, 3, 4, 5, 6, 7])
+			.map((d) => Math.round(Number(d)))
+			.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7);
+		const activeDays = [...new Set(rawDays)].sort((a, b) => a - b);
+		if (activeDays.length === 0) activeDays.push(1, 2, 3, 4, 5, 6, 7);
+
+		const sessionsNeeded = Math.ceil(remainingPages / targetPages);
+
+		const cursor = new Date(`${ub.todayStr}T00:00:00Z`);
+		// Start the reading schedule from tomorrow in the user's local timezone
 		cursor.setUTCDate(cursor.getUTCDate() + 1);
-	}
+		const upcomingDates: string[] = [];
+		let matchedCount = 0;
+		let finishDateStr = String(ub.todayStr);
 
-	await sql`
-		UPDATE reading_schedule
-		SET status = 'cancelled'
-		WHERE userbookid = ${userBookId} AND status = 'active'
-	`;
+		for (let offset = 0; offset < 3650 && matchedCount < sessionsNeeded; offset++) {
+			const isoDay = cursor.getUTCDay() === 0 ? 7 : cursor.getUTCDay();
+			if (activeDays.includes(isoDay)) {
+				const isoDate = cursor.toISOString().split('T')[0];
+				if (upcomingDates.length < 7) {
+					upcomingDates.push(isoDate);
+				}
+				matchedCount++;
+				finishDateStr = isoDate;
+			}
+			cursor.setUTCDate(cursor.getUTCDate() + 1);
+		}
 
-	const [rsMax] = await sql`
-		SELECT COALESCE(MAX(SUBSTRING(scheduleid FROM 3)::int), 0) AS max_num FROM reading_schedule
-	`;
-	const scheduleId = `RS${String(Number(rsMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
-
-	await sql`
-		INSERT INTO reading_schedule (
-			scheduleid, userbookid, startdate, targetfinishdate,
-			pagesperdaytarget, estimatedpagesperday, predictedfinishdate, status
-		)
-		VALUES (
-			${scheduleId}, ${userBookId}, ${upcomingDates[0]}, ${finishDateStr},
-			${targetPages}, ${targetPages}, ${finishDateStr}, 'active'
-		)
-	`;
-
-	for (const dayOfWeek of activeDays) {
-		await sql`
-			INSERT INTO schedule_reading_day (scheduleid, dayofweek)
-			VALUES (${scheduleId}, ${dayOfWeek})
-			ON CONFLICT DO NOTHING
+		await tx`
+			UPDATE reading_schedule
+			SET status = 'cancelled'
+			WHERE userbookid = ${userBookId} AND status = 'active'
 		`;
-	}
 
-	const [sdMax] = await sql`
-		SELECT COALESCE(MAX(SUBSTRING(scheduledayid FROM 3)::int), 0) AS max_num FROM schedule_day
-	`;
-	let nextSdNum = Number(sdMax?.max_num ?? 0) + 1;
-
-	for (const scheduledDate of upcomingDates) {
-		const scheduleDayId = `SD${String(nextSdNum++).padStart(8, '0')}`;
-		await sql`
-			INSERT INTO schedule_day (scheduleDayID, scheduleID, scheduledDate, targetPages, status)
-			VALUES (${scheduleDayId}, ${scheduleId}, ${scheduledDate}, ${targetPages}, 'pending')
+		const [rsMax] = await tx`
+			SELECT COALESCE(MAX(SUBSTRING(scheduleid FROM 3)::int), 0) AS max_num FROM reading_schedule
 		`;
-	}
+		const scheduleId = `RS${String(Number(rsMax?.max_num ?? 0) + 1).padStart(8, '0')}`;
 
-	return {
-		scheduleId,
-		targetFinishDate: finishDateStr,
-		scheduledDays: upcomingDates.length,
-		rationale: input.rationale
-	};
+		await tx`
+			INSERT INTO reading_schedule (
+				scheduleid, userbookid, startdate, targetfinishdate,
+				pagesperdaytarget, estimatedpagesperday, predictedfinishdate, status
+			)
+			VALUES (
+				${scheduleId}, ${userBookId}, ${upcomingDates[0]}, ${finishDateStr},
+				${targetPages}, ${targetPages}, ${finishDateStr}, 'active'
+			)
+		`;
+
+		for (const dayOfWeek of activeDays) {
+			await tx`
+				INSERT INTO schedule_reading_day (scheduleid, dayofweek)
+				VALUES (${scheduleId}, ${dayOfWeek})
+				ON CONFLICT DO NOTHING
+			`;
+		}
+
+		const [sdMax] = await tx`
+			SELECT COALESCE(MAX(SUBSTRING(scheduledayid FROM 3)::int), 0) AS max_num FROM schedule_day
+		`;
+		let nextSdNum = Number(sdMax?.max_num ?? 0) + 1;
+
+		for (const scheduledDate of upcomingDates) {
+			const scheduleDayId = `SD${String(nextSdNum++).padStart(8, '0')}`;
+			await tx`
+				INSERT INTO schedule_day (scheduleDayID, scheduleID, scheduledDate, targetPages, status)
+				VALUES (${scheduleDayId}, ${scheduleId}, ${scheduledDate}, ${targetPages}, 'pending')
+			`;
+		}
+
+		return {
+			scheduleId,
+			targetFinishDate: finishDateStr,
+			scheduledDays: upcomingDates.length,
+			rationale: input.rationale
+		};
+	});
 }
 
 export async function updateScheduleDayStatus(
@@ -957,213 +1519,247 @@ export async function updateScheduleDayStatus(
 }
 
 export async function createReadingSession(
-    input: LogSessionInput,
-    userId = DEFAULT_USER_ID
+	input: LogSessionInput,
+	userId = DEFAULT_USER_ID
 ): Promise<LogSessionResult> {
+	const sql = getDb();
 
-    const sql = getDb();
+	// Only use mock data when database is unavailable
+	if (!sql) {
+		return mockLogSession(input);
+	}
 
-    // Only use mock data when database is unavailable
-    if (!sql) {
-        return mockLogSession(input);
-    }
+	const book = await fetchBookById(input.bookId, userId);
 
-    const book = await fetchBookById(
-        input.bookId,
-        userId
-    );
-
-    if (!book?.userBookId) {
-        throw new Error('Book not found.');
-    }
+	if (!book?.userBookId) {
+		throw new AppError('Buku tidak ditemukan di rakmu.', 404);
+	}
 	const userBookId = book.userBookId;
-    const requestedPages = Math.round(Number(input.pagesRead));
-    const minutesRead = input.minutesRead == null
-        ? null
-        : Math.round(Number(input.minutesRead));
+	const requestedPages = Math.round(Number(input.pagesRead));
+	const minutesRead =
+		input.minutesRead == null ? null : Math.round(Number(input.minutesRead));
 
-    if (!Number.isSafeInteger(requestedPages) ||
-        requestedPages <= 0) {
-        throw new Error('Invalid number of pages.');
-    }
+	if (!Number.isSafeInteger(requestedPages) || requestedPages <= 0 || requestedPages > 50_000) {
+		throw new AppError('Jumlah halaman tidak valid.');
+	}
 
-    if (minutesRead !== null &&
-        (!Number.isSafeInteger(minutesRead) || minutesRead <= 0)) {
-        throw new Error('Invalid reading duration.');
-    }
+	if (
+		minutesRead !== null &&
+		(!Number.isSafeInteger(minutesRead) || minutesRead <= 0 || minutesRead > 1440)
+	) {
+		throw new AppError('Durasi membaca tidak valid (maksimal 24 jam per sesi).');
+	}
 
-    const dailyGoal = await fetchDailyGoal(userId);
+	const dailyGoal = await fetchDailyGoal(userId);
 
-    const saved = await sql.begin(async (tx) => {
+	const saved = await sql.begin(async (rawTx) => {
+		const tx = rawTx as unknown as SqlClient;
 
-        // Prevent duplicate progress log IDs
-        await tx`
-            LOCK TABLE progress_log
-            IN SHARE ROW EXCLUSIVE MODE
-        `;
+		// Prevent duplicate progress log IDs
+		await tx`
+			LOCK TABLE progress_log
+			IN SHARE ROW EXCLUSIVE MODE
+		`;
 
-        // Find the book owned by the current user
-        const [ub] = await tx`
-            SELECT
-                ub.userbookid AS "userBookId",
-                ub.currentpage AS "currentPage",
-                b.pagecount AS "pageCount"
-            FROM user_book ub
-            JOIN book b
-                ON b.bookid = ub.bookid
-            WHERE ub.userid = ${userId}
-			AND ub.userbookid = ${userBookId}
+		// Find the book owned by the current user & resolve local today in their timezone
+		const [ub] = await tx`
+			SELECT
+				ub.userbookid AS "userBookId",
+				ub.currentpage AS "currentPage",
+				ub.status AS "status",
+				b.pagecount AS "pageCount",
+				u.maxconcurrentbooks AS "maxConcurrentBooks",
+				TO_CHAR((NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date, 'YYYY-MM-DD') AS "userToday"
+			FROM user_book ub
+			JOIN book b ON b.bookid = ub.bookid
+			JOIN app_user u ON u.userid = ub.userid
+			WHERE ub.userid = ${userId}
+			  AND ub.userbookid = ${userBookId}
 			FOR UPDATE OF ub
-        `;
+		`;
 
-        if (!ub) {
-            throw new Error('Book not found in database.');
-        }
+		if (!ub) {
+			throw new AppError('Buku tidak ditemukan di database.', 404);
+		}
 
-        const startPage = Number(ub.currentPage);
-        const remainingPages =
-            Number(ub.pageCount) - startPage;
+		if (ub.status === 'dropped') {
+			throw new AppError('Aktifkan kembali buku ini di rak sebelum mencatat sesi baca.');
+		}
 
-        if (remainingPages <= 0) {
-            throw new Error('Book is already completed.');
-        }
+		const userToday = String(ub.userToday);
+		const startPage = Number(ub.currentPage);
+		const remainingPages = Number(ub.pageCount) - startPage;
 
-        const pagesRead = Math.min(
-            requestedPages,
-            remainingPages
-        );
+		if (remainingPages <= 0) {
+			throw new AppError('Buku ini sudah selesai dibaca.');
+		}
 
-        const currentPage = startPage + pagesRead;
+		const pagesRead = Math.min(requestedPages, remainingPages);
+		const currentPage = startPage + pagesRead;
+		const newStatus = currentPage >= Number(ub.pageCount) ? 'finished' : 'reading';
 
-        const newStatus =
-            currentPage >= Number(ub.pageCount)
-                ? 'finished'
-                : 'reading';
+		if (newStatus === 'reading' && ub.status !== 'reading') {
+			const [cnt] = await tx`
+				SELECT COUNT(*)::int AS active_count
+				FROM user_book
+				WHERE userid = ${userId} AND status = 'reading'
+			`;
+			const maxConcurrent = Number(ub.maxConcurrentBooks ?? 3);
+			if (Number(cnt?.active_count ?? 0) >= maxConcurrent) {
+				throw new AppError(
+					`Batas baca aktif (${maxConcurrent} buku) sudah penuh. Selesaikan atau jeda buku aktif terlebih dahulu.`
+				);
+			}
+		}
 
-        // Generate progress log ID
-        const [maxLog] = await tx`
-            SELECT COALESCE(
-                MAX(SUBSTRING(progresslogid FROM 3)::int),
-                0
-            ) AS cnt
-            FROM progress_log
-        `;
+		// Generate progress log ID
+		const [maxLog] = await tx`
+			SELECT COALESCE(
+				MAX(SUBSTRING(progresslogid FROM 3)::int),
+				0
+			) AS cnt
+			FROM progress_log
+		`;
 
-        const plId = `PL${String(
-            Number(maxLog.cnt) + 1
-        ).padStart(8, '0')}`;
+		const plId = `PL${String(Number(maxLog.cnt) + 1).padStart(8, '0')}`;
 
-        // Save reading history
-        const [log] = await tx`
-            INSERT INTO progress_log (
-                progresslogid,
-                userbookid,
-                logdate,
-                startpage,
-                pagesread,
-                currentpage,
-                minutesread,
-                note
-            )
-            VALUES (
-                ${plId},
-                ${ub.userBookId},
-                CURRENT_DATE,
-                ${startPage},
-                ${pagesRead},
-                ${currentPage},
-                ${minutesRead},
-                ${input.notes ?? null}
-            )
-            RETURNING
-                TO_CHAR(logdate, 'YYYY-MM-DD') AS "loggedAt",
-                createdat AS "createdAt"
-        `;
+		// Save reading history anchored to user's local timezone date
+		const [log] = await tx`
+			INSERT INTO progress_log (
+				progresslogid,
+				userbookid,
+				logdate,
+				startpage,
+				pagesread,
+				currentpage,
+				minutesread,
+				note
+			)
+			VALUES (
+				${plId},
+				${ub.userBookId},
+				${userToday}::date,
+				${startPage},
+				${pagesRead},
+				${currentPage},
+				${minutesRead},
+				${input.notes ?? null}
+			)
+			RETURNING
+				TO_CHAR(logdate, 'YYYY-MM-DD') AS "loggedAt",
+				createdat AS "createdAt"
+		`;
 
-        // Update actual book progress
-        await tx`
-            UPDATE user_book
-            SET
-                currentpage = ${currentPage},
-                status = ${newStatus},
-                dropreason = NULL,
-                startdate = COALESCE(startdate, CURRENT_DATE),
-                enddate = CASE
-                    WHEN ${newStatus} = 'finished'
-                        THEN CURRENT_DATE
-                    ELSE NULL
-                END
-            WHERE userbookid = ${ub.userBookId}
-        `;
+		// Update book progress safely respecting enddate >= startdate
+		await tx`
+			UPDATE user_book
+			SET
+				currentpage = ${currentPage},
+				status = ${newStatus},
+				dropreason = NULL,
+				startdate = COALESCE(startdate, ${userToday}::date),
+				enddate = CASE
+					WHEN ${newStatus} = 'finished'
+						THEN GREATEST(COALESCE(startdate, ${userToday}::date), ${userToday}::date)
+					ELSE NULL
+				END
+			WHERE userbookid = ${ub.userBookId}
+		`;
 
-        // Update reading streak
-        await tx`
-            UPDATE app_user
-            SET
-                currentstreak = CASE
-                    WHEN lastactivitydate = CURRENT_DATE
-                        THEN currentstreak
-                    WHEN lastactivitydate = CURRENT_DATE - 1
-                        THEN currentstreak + 1
-                    ELSE 1
-                END,
-                longeststreak = GREATEST(
-                    longeststreak,
-                    CASE
-                        WHEN lastactivitydate = CURRENT_DATE
-                            THEN currentstreak
-                        WHEN lastactivitydate = CURRENT_DATE - 1
-                            THEN currentstreak + 1
-                        ELSE 1
-                    END
-                ),
-                lastactivitydate = CURRENT_DATE
-            WHERE userid = ${userId}
-        `;
+		// Update reading streak using user's local timezone date
+		await tx`
+			UPDATE app_user
+			SET
+				currentstreak = CASE
+					WHEN lastactivitydate = ${userToday}::date
+						THEN GREATEST(currentstreak, 1)
+					WHEN lastactivitydate = ${userToday}::date - 1
+						THEN currentstreak + 1
+					ELSE 1
+				END,
+				longeststreak = GREATEST(
+					longeststreak,
+					CASE
+						WHEN lastactivitydate = ${userToday}::date
+							THEN GREATEST(currentstreak, 1)
+						WHEN lastactivitydate = ${userToday}::date - 1
+							THEN currentstreak + 1
+						ELSE 1
+					END
+				),
+				lastactivitydate = ${userToday}::date
+			WHERE userid = ${userId}
+		`;
 
-        return {
-            plId,
-            startPage,
-            pagesRead,
-            currentPage,
-            newStatus,
-            loggedAt: String(log.loggedAt),
-            createdAt: new Date(log.createdAt).toISOString()
-        };
-    });
+		// Auto-complete today's scheduled day once daily pages for this book meet targetPages
+		await tx`
+			UPDATE schedule_day sd
+			SET status = 'completed'
+			FROM reading_schedule rs
+			WHERE sd.scheduleid = rs.scheduleid
+			  AND rs.userbookid = ${ub.userBookId}
+			  AND rs.status = 'active'
+			  AND sd.scheduleddate = ${userToday}::date
+			  AND sd.status = 'pending'
+			  AND (
+				SELECT COALESCE(SUM(pl.pagesread), 0)
+				FROM progress_log pl
+				WHERE pl.userbookid = ${ub.userBookId} AND pl.logdate = ${userToday}::date
+			  ) >= sd.targetpages
+		`;
 
-    // Retrieve updated user statistics
-    const stats = await fetchUserStats(userId);
-    const xpEarned = 10 + saved.pagesRead;
+		// Auto-complete active reading schedule if book just finished
+		if (newStatus === 'finished') {
+			await tx`
+				UPDATE reading_schedule
+				SET status = 'completed'
+				WHERE userbookid = ${ub.userBookId} AND status = 'active'
+			`;
+		}
 
-    return {
-        session: {
-            id: saved.plId,
-            bookId: book.id,
-            startPage: saved.startPage,
-            pagesRead: saved.pagesRead,
-            currentPage: saved.currentPage,
-            minutesRead,
-            notes: input.notes ?? null,
-            xpEarned,
-            loggedAt: saved.loggedAt,
-            createdAt: saved.createdAt
-        },
-        xpEarned,
-        newStreak: stats.streakDays,
-        totalXp: stats.totalXp,
-        currentLevel: stats.currentLevel,
-        bookUpdated: {
-            ...book,
-            currentPage: saved.currentPage,
-            status: saved.newStatus === 'finished'
-                ? 'completed'
-                : 'reading',
-            updatedAt: saved.createdAt
-        },
-        isGoalNewlyMet:
-            stats.todayPagesRead >= dailyGoal.targetPages &&
-            stats.todayPagesRead - saved.pagesRead <
-                dailyGoal.targetPages
-    };
+		// Evaluate & award any newly earned achievement badges
+		await evaluateAndAwardBadgesTx(tx, userId);
+
+		return {
+			plId,
+			startPage,
+			pagesRead,
+			currentPage,
+			newStatus,
+			loggedAt: String(log.loggedAt),
+			createdAt: new Date(log.createdAt).toISOString()
+		};
+	});
+
+	// Retrieve updated user statistics
+	const stats = await fetchUserStats(userId);
+	const xpEarned = 10 + saved.pagesRead;
+
+	return {
+		session: {
+			id: saved.plId,
+			bookId: book.id,
+			startPage: saved.startPage,
+			pagesRead: saved.pagesRead,
+			currentPage: saved.currentPage,
+			minutesRead,
+			notes: input.notes ?? null,
+			xpEarned,
+			loggedAt: saved.loggedAt,
+			createdAt: saved.createdAt
+		},
+		xpEarned,
+		newStreak: stats.streakDays,
+		totalXp: stats.totalXp,
+		currentLevel: stats.currentLevel,
+		bookUpdated: {
+			...book,
+			currentPage: saved.currentPage,
+			status: saved.newStatus === 'finished' ? 'completed' : 'reading',
+			updatedAt: saved.createdAt
+		},
+		isGoalNewlyMet:
+			stats.todayPagesRead >= dailyGoal.targetPages &&
+			stats.todayPagesRead - saved.pagesRead < dailyGoal.targetPages
+	};
 }

@@ -37,6 +37,9 @@
 		}
 	});
 
+	let passwordFeedback = $state<string | null>(null);
+	let passwordError = $state<string | null>(null);
+
 	async function switchLanguage(nextLang: Lang) {
 		if (savingLang || lang === nextLang) return;
 		savingLang = true;
@@ -49,12 +52,15 @@
 				body: JSON.stringify({ lang: nextLang })
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Gagal mengganti bahasa.', 'Failed to switch language.');
 				return;
 			}
+			document.documentElement.lang = nextLang;
 			await invalidateAll();
 			feedback = nextLang === 'en' ? 'Language switched to English.' : 'Bahasa diubah ke Indonesia.';
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			savingLang = false;
 		}
@@ -72,13 +78,15 @@
 				body: JSON.stringify({ adminDefaultTab: nextTab })
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Gagal menyimpan preferensi.', 'Failed to save preference.');
 				return;
 			}
 			adminDefaultTab = nextTab;
 			await invalidateAll();
 			feedback = t(lang, 'Halaman awal konsol admin diperbarui.', 'Default admin view updated.');
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			savingDefaultTab = false;
 		}
@@ -108,12 +116,14 @@
 				})
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Gagal menyimpan profil admin.', 'Failed to save admin profile.');
 				return;
 			}
 			await invalidateAll();
 			feedback = t(lang, 'Profil admin diperbarui.', 'Admin profile saved.');
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			savingProfile = false;
 		}
@@ -121,15 +131,15 @@
 
 	async function handleChangePassword(e: SubmitEvent) {
 		e.preventDefault();
-		feedback = null;
-		errorMsg = null;
+		passwordFeedback = null;
+		passwordError = null;
 
 		if (newPassword.length < 6) {
-			errorMsg = t(lang, 'Kata sandi baru minimal 6 karakter.', 'New password must be at least 6 characters.');
+			passwordError = t(lang, 'Kata sandi baru minimal 6 karakter.', 'New password must be at least 6 characters.');
 			return;
 		}
 		if (newPassword !== confirmPassword) {
-			errorMsg = t(lang, 'Konfirmasi kata sandi tidak cocok.', 'New passwords do not match.');
+			passwordError = t(lang, 'Konfirmasi kata sandi tidak cocok.', 'New passwords do not match.');
 			return;
 		}
 
@@ -141,19 +151,25 @@
 				body: JSON.stringify({ currentPassword, newPassword })
 			});
 			const json = await res.json();
-			if (!json.ok) {
-				errorMsg = json.error ?? t(lang, 'Gagal mengubah kata sandi.', 'Failed to change password.');
+			if (!res.ok || !json.ok) {
+				passwordError = json.error ?? t(lang, 'Gagal mengubah kata sandi.', 'Failed to change password.');
 				return;
 			}
 			currentPassword = '';
 			newPassword = '';
 			confirmPassword = '';
-			feedback = t(lang, 'Kata sandi berhasil diperbarui.', 'Password updated.');
+			passwordFeedback = t(lang, 'Kata sandi berhasil diperbarui.', 'Password updated.');
+		} catch {
+			passwordError = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			savingPassword = false;
 		}
 	}
 </script>
+
+<svelte:head>
+	<title>{t(lang, 'Pengaturan Admin — Kutubuku', 'Admin Settings — Kutubuku')}</title>
+</svelte:head>
 
 <div class="mx-auto max-w-3xl space-y-6">
 	<div>
@@ -337,30 +353,57 @@
 			</div>
 		{:else}
 			<form onsubmit={handleChangePassword} class="space-y-3">
-				<input
-					type="password"
-					required
-					bind:value={currentPassword}
-					placeholder={t(lang, 'Kata sandi saat ini', 'Current password')}
-					class="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
-				/>
+				{#if passwordFeedback}
+					<div class="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-800">
+						<Icon name="check-circle" class="h-4 w-4 shrink-0 text-teal-600" />
+						<span>{passwordFeedback}</span>
+					</div>
+				{/if}
+				{#if passwordError}
+					<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700">
+						<Icon name="alert-triangle" class="h-4 w-4 shrink-0 text-red-600" />
+						<span>{passwordError}</span>
+					</div>
+				{/if}
+
+				<label class="block space-y-1">
+					<span class="text-[11px] font-bold text-slate-600">{t(lang, 'Kata Sandi Saat Ini', 'Current Password')}</span>
+					<input
+						type="password"
+						required
+						autocomplete="current-password"
+						bind:value={currentPassword}
+						placeholder={t(lang, 'Kata sandi saat ini', 'Current password')}
+						class="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+					/>
+				</label>
 				<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-					<input
-						type="password"
-						required
-						minlength="6"
-						bind:value={newPassword}
-						placeholder={t(lang, 'Kata sandi baru (min. 6 karakter)', 'New password (min. 6 chars)')}
-						class="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
-					/>
-					<input
-						type="password"
-						required
-						minlength="6"
-						bind:value={confirmPassword}
-						placeholder={t(lang, 'Ulangi kata sandi baru', 'Confirm new password')}
-						class="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
-					/>
+					<label class="block space-y-1">
+						<span class="text-[11px] font-bold text-slate-600">{t(lang, 'Kata Sandi Baru', 'New Password')}</span>
+						<input
+							type="password"
+							required
+							minlength="6"
+							maxlength="128"
+							autocomplete="new-password"
+							bind:value={newPassword}
+							placeholder={t(lang, 'Minimal 6 karakter', 'Min. 6 characters')}
+							class="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+						/>
+					</label>
+					<label class="block space-y-1">
+						<span class="text-[11px] font-bold text-slate-600">{t(lang, 'Ulangi Kata Sandi Baru', 'Confirm New Password')}</span>
+						<input
+							type="password"
+							required
+							minlength="6"
+							maxlength="128"
+							autocomplete="new-password"
+							bind:value={confirmPassword}
+							placeholder={t(lang, 'Ulangi kata sandi baru', 'Confirm new password')}
+							class="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+						/>
+					</label>
 				</div>
 				<button
 					type="submit"

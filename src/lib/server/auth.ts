@@ -1,38 +1,51 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { Cookies } from '@sveltejs/kit';
 import { Google } from 'arctic';
 import { getDb } from '$lib/server/db';
 
+const scryptAsync = promisify(crypto.scrypt);
+
 export type SessionUser = NonNullable<App.Locals['user']>;
 
-export const SESSION_COOKIE = 'kutubuku_session';
+const SESSION_COOKIE = 'kutubuku_session';
 const SESSION_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 const OAUTH_PREFIX = 'oauth:google:';
+export const MAX_PASSWORD_LENGTH = 128;
 
-function readEnv(key: string): string | undefined {
-	const direct = process.env[key]?.trim();
-	if (direct) return direct;
+let cachedDotEnv: Map<string, string> | null = null;
+let warnedDevSecret = false;
 
+function loadDotEnvOnce(): Map<string, string> {
+	if (cachedDotEnv) return cachedDotEnv;
+	const map = new Map<string, string>();
 	try {
 		const envPath = path.resolve(process.cwd(), '.env');
-		if (!fs.existsSync(envPath)) return undefined;
-		const content = fs.readFileSync(envPath, 'utf-8');
-		const pattern = new RegExp(`^${key}\\s*=\\s*(.*)$`);
-		for (const line of content.split(/\r?\n/)) {
-			const trimmed = line.trim();
-			if (!trimmed || trimmed.startsWith('#')) continue;
-			const match = trimmed.match(pattern);
-			if (match) {
-				const raw = match[1].trim().replace(/^["']|["']$/g, '');
-				if (raw) return raw;
+		if (fs.existsSync(envPath)) {
+			const content = fs.readFileSync(envPath, 'utf-8');
+			for (const line of content.split(/\r?\n/)) {
+				const trimmed = line.trim();
+				if (!trimmed || trimmed.startsWith('#')) continue;
+				const eqIdx = trimmed.indexOf('=');
+				if (eqIdx <= 0) continue;
+				const k = trimmed.slice(0, eqIdx).trim();
+				const v = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+				if (k && v) map.set(k, v);
 			}
 		}
 	} catch {
 		// Ignore fs errors in serverless environments
 	}
-	return undefined;
+	cachedDotEnv = map;
+	return map;
+}
+
+function readEnv(key: string): string | undefined {
+	const direct = process.env[key]?.trim();
+	if (direct) return direct;
+	return loadDotEnvOnce().get(key);
 }
 
 // In-memory fallback store when DATABASE_URL is not configured (dev/mock mode)
@@ -50,7 +63,16 @@ interface MockUserRecord {
 const mockUsers = new Map<string, MockUserRecord>();
 
 function getAuthSecret(): string {
-	return readEnv('AUTH_SECRET') || 'kutubuku-dev-secret-change-in-production';
+	const secret = readEnv('AUTH_SECRET');
+	if (secret) return secret;
+	if (process.env.NODE_ENV === 'production') {
+		throw new Error('AUTH_SECRET environment variable must be set in production.');
+	}
+	if (!warnedDevSecret) {
+		warnedDevSecret = true;
+		console.warn('[kutubuku/auth] AUTH_SECRET is not set; using local development fallback.');
+	}
+	return 'kutubuku-dev-secret-change-in-production';
 }
 
 export function isGoogleAuthConfigured(): boolean {
@@ -66,21 +88,22 @@ export function getGoogleClient(origin: string): Google | null {
 	return new Google(clientId, clientSecret, redirectUri);
 }
 
-// --- Password Hashing (Node built-in scrypt) ---
+// --- Password Hashing (Async Node built-in scrypt) ---
 
-export function hashPassword(password: string): string {
+async function hashPassword(password: string): Promise<string> {
 	const salt = crypto.randomBytes(16).toString('hex');
-	const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-	return `scrypt:${salt}:${derived}`;
+	const derived = (await scryptAsync(password, salt, 64)) as Buffer;
+	return `scrypt:${salt}:${derived.toString('hex')}`;
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
+async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
 	if (!storedHash || storedHash.startsWith(OAUTH_PREFIX)) return false;
+	if (password.length > MAX_PASSWORD_LENGTH) return false;
 	const parts = storedHash.split(':');
 	if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
 
 	const [, salt, keyHex] = parts;
-	const derived = crypto.scryptSync(password, salt, 64);
+	const derived = (await scryptAsync(password, salt, 64)) as Buffer;
 	const expected = Buffer.from(keyHex, 'hex');
 	if (derived.length !== expected.length) return false;
 	return crypto.timingSafeEqual(derived, expected);
@@ -122,7 +145,12 @@ export function readSessionUserId(cookies: Cookies): string | null {
 
 	const payloadB64 = token.slice(0, dot);
 	const sig = token.slice(dot + 1);
-	const expectedSig = signPayload(payloadB64);
+	let expectedSig: string;
+	try {
+		expectedSig = signPayload(payloadB64);
+	} catch {
+		return null;
+	}
 
 	const sigBuf = Buffer.from(sig);
 	const expBuf = Buffer.from(expectedSig);
@@ -215,7 +243,7 @@ export async function authenticateManualUser(
 		if (found.passwordHash.startsWith(OAUTH_PREFIX)) {
 			return { error: 'This account uses Google Sign-In. Click "Continue with Google" instead.' };
 		}
-		if (!verifyPassword(password, found.passwordHash)) {
+		if (!(await verifyPassword(password, found.passwordHash))) {
 			return { error: 'Invalid email or password.' };
 		}
 		return {
@@ -252,7 +280,7 @@ export async function authenticateManualUser(
 	if (String(row.passwordHash).startsWith(OAUTH_PREFIX)) {
 		return { error: 'This account uses Google Sign-In. Click "Continue with Google" instead.' };
 	}
-	if (!verifyPassword(password, String(row.passwordHash))) {
+	if (!(await verifyPassword(password, String(row.passwordHash)))) {
 		return { error: 'Invalid email or password.' };
 	}
 
@@ -274,9 +302,12 @@ export async function registerManualUser(input: {
 	userEmail: string;
 	password: string;
 }): Promise<{ user?: SessionUser; error?: string }> {
-	const userName = input.userName.trim();
-	const userEmail = input.userEmail.trim().toLowerCase();
-	const passwordHash = hashPassword(input.password);
+	const userName = input.userName.trim().slice(0, 100);
+	const userEmail = input.userEmail.trim().toLowerCase().slice(0, 100);
+	if (input.password.length > MAX_PASSWORD_LENGTH) {
+		return { error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters.` };
+	}
+	const passwordHash = await hashPassword(input.password);
 	const sql = getDb();
 
 	if (!sql) {
@@ -339,14 +370,17 @@ export async function findOrCreateGoogleUser(input: {
 	email: string;
 	name: string;
 }): Promise<{ user: SessionUser; isNew: boolean }> {
-	const userEmail = input.email.trim().toLowerCase();
-	const fallbackName = input.name.trim() || userEmail.split('@')[0] || 'Reader';
+	const userEmail = input.email.trim().toLowerCase().slice(0, 100);
+	const fallbackName = (input.name.trim() || userEmail.split('@')[0] || 'Reader').slice(0, 100);
 	const oauthMarker = `${OAUTH_PREFIX}${input.googleSub}`;
 	const sql = getDb();
 
 	if (!sql) {
 		const existing = [...mockUsers.values()].find((u) => u.userEmail === userEmail);
 		if (existing) {
+			if (existing.passwordHash !== oauthMarker) {
+				throw new Error('google_email_conflict');
+			}
 			return {
 				user: {
 					userId: existing.userId,
@@ -391,6 +425,7 @@ export async function findOrCreateGoogleUser(input: {
 			u.userid AS "userId",
 			u.username AS "userName",
 			u.useremail AS "userEmail",
+			u.passwordhash AS "passwordHash",
 			COALESCE(u.role, 'user') AS "role",
 			u.timezone,
 			u.maxconcurrentbooks AS "maxConcurrentBooks",
@@ -403,6 +438,15 @@ export async function findOrCreateGoogleUser(input: {
 	`;
 
 	if (existing) {
+		const storedHash = String(existing.passwordHash ?? '');
+		if (storedHash.startsWith(OAUTH_PREFIX)) {
+			if (storedHash !== oauthMarker) {
+				throw new Error('google_sub_mismatch');
+			}
+		} else {
+			// Prevent automatic OAuth takeover of existing password-based (especially admin) accounts
+			throw new Error('google_email_conflict');
+		}
 		return {
 			user: {
 				userId: String(existing.userId).trim(),
@@ -437,6 +481,31 @@ export async function findOrCreateGoogleUser(input: {
 	};
 }
 
+export function normalizeTimezone(timezone: string | undefined | null): string {
+	const clean = (timezone ?? '').trim();
+	if (!clean || clean.length > 50) return 'Asia/Jakarta';
+	try {
+		Intl.DateTimeFormat(undefined, { timeZone: clean });
+		return clean;
+	} catch {
+		return 'Asia/Jakarta';
+	}
+}
+
+function getCurrentYearInTimezone(timezone: string): number {
+	try {
+		const yearStr = new Intl.DateTimeFormat('en-CA', {
+			timeZone: timezone,
+			year: 'numeric'
+		}).format(new Date());
+		const parsed = Number(yearStr);
+		if (Number.isInteger(parsed) && parsed >= 2000) return parsed;
+	} catch {
+		// fall back to system year
+	}
+	return new Date().getFullYear();
+}
+
 export async function completeUserOnboarding(input: {
 	userId: string;
 	userName: string;
@@ -447,11 +516,14 @@ export async function completeUserOnboarding(input: {
 }): Promise<void> {
 	const cleanId = input.userId.trim();
 	const userName = input.userName.trim();
-	const timezone = input.timezone.trim() || 'Asia/Jakarta';
-	const maxConcurrentBooks = Math.max(1, Math.min(10, Math.round(input.maxConcurrentBooks)));
-	const targetBooks = Math.max(1, Math.round(input.targetBooks));
-	const targetPages = Math.max(100, Math.round(input.targetPages));
-	const year = new Date().getFullYear();
+	const timezone = normalizeTimezone(input.timezone);
+	const rawMax = Number(input.maxConcurrentBooks);
+	const maxConcurrentBooks = Number.isFinite(rawMax) ? Math.max(1, Math.min(10, Math.round(rawMax))) : 3;
+	const rawBooks = Number(input.targetBooks);
+	const targetBooks = Number.isFinite(rawBooks) ? Math.max(1, Math.round(rawBooks)) : 12;
+	const rawPages = Number(input.targetPages);
+	const targetPages = Number.isFinite(rawPages) ? Math.max(100, Math.round(rawPages)) : 3600;
+	const year = getCurrentYearInTimezone(timezone);
 
 	const sql = getDb();
 	if (!sql) {
@@ -465,33 +537,129 @@ export async function completeUserOnboarding(input: {
 		return;
 	}
 
-	await sql`
-		UPDATE app_user
-		SET username = ${userName},
-			timezone = ${timezone},
-			maxconcurrentbooks = ${maxConcurrentBooks}
-		WHERE userid = ${cleanId}
-	`;
-
-	const [existingChallenge] = await sql`
-		SELECT challengeid FROM reading_challenge
-		WHERE userid = ${cleanId} AND challengeyear = ${year}
-		LIMIT 1
-	`;
-
-	if (existingChallenge) {
-		await sql`
-			UPDATE reading_challenge
-			SET targetbooks = ${targetBooks}, targetpages = ${targetPages}
-			WHERE challengeid = ${existingChallenge.challengeid}
+	await sql.begin(async (tx) => {
+		await tx`
+			UPDATE app_user
+			SET username = ${userName},
+				timezone = ${timezone},
+				maxconcurrentbooks = ${maxConcurrentBooks}
+			WHERE userid = ${cleanId}
 		`;
-	} else {
-		const challengeId = await generateNextId('RC', 'reading_challenge', 'challengeid');
-		await sql`
+
+		const [maxRow] = await tx`
+			SELECT COALESCE(MAX(SUBSTRING(challengeid FROM 3)::int), 0) AS max_num
+			FROM reading_challenge
+		`;
+		const challengeId = `RC${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
+
+		await tx`
 			INSERT INTO reading_challenge (challengeid, userid, challengeyear, targetbooks, targetpages)
 			VALUES (${challengeId}, ${cleanId}, ${year}, ${targetBooks}, ${targetPages})
+			ON CONFLICT (userid, challengeyear) DO UPDATE
+			SET targetbooks = EXCLUDED.targetbooks,
+				targetpages = EXCLUDED.targetpages
 		`;
+	});
+}
+
+export async function updateReaderSettings(input: {
+	userId: string;
+	userName?: string;
+	timezone?: string;
+	maxConcurrentBooks?: number;
+	targetBooks?: number;
+	targetPages?: number;
+}): Promise<void> {
+	const cleanId = input.userId.trim();
+	const hasProfileChange =
+		input.userName !== undefined ||
+		input.timezone !== undefined ||
+		input.maxConcurrentBooks !== undefined;
+	const hasChallengeChange =
+		input.targetBooks !== undefined || input.targetPages !== undefined;
+
+	if (!hasProfileChange && !hasChallengeChange) return;
+
+	const sql = getDb();
+	if (!sql) {
+		const existing = mockUsers.get(cleanId);
+		if (existing) {
+			if (input.userName !== undefined) existing.userName = input.userName.trim();
+			if (input.timezone !== undefined) existing.timezone = normalizeTimezone(input.timezone);
+			if (input.maxConcurrentBooks !== undefined && Number.isFinite(input.maxConcurrentBooks)) {
+				existing.maxConcurrentBooks = Math.max(1, Math.min(10, Math.round(input.maxConcurrentBooks)));
+			}
+		}
+		return;
 	}
+
+	await sql.begin(async (tx) => {
+		const [currentUser] = await tx`
+			SELECT username AS "userName", timezone, maxconcurrentbooks AS "maxConcurrentBooks"
+			FROM app_user
+			WHERE userid = ${cleanId}
+			LIMIT 1
+		`;
+		if (!currentUser) return;
+
+		const nextName =
+			input.userName !== undefined ? input.userName.trim() : String(currentUser.userName);
+		const nextTz =
+			input.timezone !== undefined
+				? normalizeTimezone(input.timezone)
+				: normalizeTimezone(currentUser.timezone);
+		const nextMax =
+			input.maxConcurrentBooks !== undefined && Number.isFinite(input.maxConcurrentBooks)
+				? Math.max(1, Math.min(10, Math.round(input.maxConcurrentBooks)))
+				: Number(currentUser.maxConcurrentBooks);
+
+		if (hasProfileChange) {
+			await tx`
+				UPDATE app_user
+				SET username = ${nextName},
+					timezone = ${nextTz},
+					maxconcurrentbooks = ${nextMax}
+				WHERE userid = ${cleanId}
+			`;
+		}
+
+		if (hasChallengeChange) {
+			const year = getCurrentYearInTimezone(nextTz);
+			const [existingChallenge] = await tx`
+				SELECT challengeid AS "challengeId", targetbooks AS "targetBooks", targetpages AS "targetPages"
+				FROM reading_challenge
+				WHERE userid = ${cleanId} AND challengeyear = ${year}
+				LIMIT 1
+			`;
+
+			const nextTargetBooks =
+				input.targetBooks !== undefined && Number.isFinite(input.targetBooks)
+					? Math.max(1, Math.round(input.targetBooks))
+					: Number(existingChallenge?.targetBooks ?? 12);
+			const nextTargetPages =
+				input.targetPages !== undefined && Number.isFinite(input.targetPages)
+					? Math.max(100, Math.round(input.targetPages))
+					: Number(existingChallenge?.targetPages ?? 3600);
+
+			if (existingChallenge) {
+				await tx`
+					UPDATE reading_challenge
+					SET targetbooks = ${nextTargetBooks}, targetpages = ${nextTargetPages}
+					WHERE challengeid = ${existingChallenge.challengeId}
+				`;
+			} else {
+				const [maxRow] = await tx`
+					SELECT COALESCE(MAX(SUBSTRING(challengeid FROM 3)::int), 0) AS max_num
+					FROM reading_challenge
+				`;
+				const challengeId = `RC${String(Number(maxRow?.max_num ?? 0) + 1).padStart(8, '0')}`;
+				await tx`
+					INSERT INTO reading_challenge (challengeid, userid, challengeyear, targetbooks, targetpages)
+					VALUES (${challengeId}, ${cleanId}, ${year}, ${nextTargetBooks}, ${nextTargetPages})
+				`;
+			}
+		}
+	});
 }
 
 export async function updateAccountProfile(input: {
@@ -501,7 +669,7 @@ export async function updateAccountProfile(input: {
 }): Promise<void> {
 	const cleanId = input.userId.trim();
 	const userName = input.userName.trim();
-	const timezone = input.timezone.trim() || 'Asia/Jakarta';
+	const timezone = normalizeTimezone(input.timezone);
 
 	const sql = getDb();
 	if (!sql) {
@@ -547,6 +715,9 @@ export async function changeUserPassword(input: {
 	if (input.newPassword.length < 6) {
 		return { ok: false, error: 'Kata sandi baru minimal 6 karakter.' };
 	}
+	if (input.newPassword.length > MAX_PASSWORD_LENGTH) {
+		return { ok: false, error: `Kata sandi baru maksimal ${MAX_PASSWORD_LENGTH} karakter.` };
+	}
 
 	const sql = getDb();
 	if (!sql) {
@@ -555,10 +726,10 @@ export async function changeUserPassword(input: {
 		if (existing.passwordHash.startsWith(OAUTH_PREFIX)) {
 			return { ok: false, error: 'Akun Google tidak menggunakan kata sandi lokal.' };
 		}
-		if (!verifyPassword(input.currentPassword, existing.passwordHash)) {
+		if (!(await verifyPassword(input.currentPassword, existing.passwordHash))) {
 			return { ok: false, error: 'Kata sandi saat ini salah.' };
 		}
-		existing.passwordHash = hashPassword(input.newPassword);
+		existing.passwordHash = await hashPassword(input.newPassword);
 		return { ok: true };
 	}
 
@@ -573,11 +744,11 @@ export async function changeUserPassword(input: {
 	if (stored.startsWith(OAUTH_PREFIX)) {
 		return { ok: false, error: 'Akun Google tidak menggunakan kata sandi lokal.' };
 	}
-	if (!verifyPassword(input.currentPassword, stored)) {
+	if (!(await verifyPassword(input.currentPassword, stored))) {
 		return { ok: false, error: 'Kata sandi saat ini salah.' };
 	}
 
-	const nextHash = hashPassword(input.newPassword);
+	const nextHash = await hashPassword(input.newPassword);
 	await sql`
 		UPDATE app_user
 		SET passwordhash = ${nextHash}

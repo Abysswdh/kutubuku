@@ -50,10 +50,13 @@
 		inputClass = ''
 	}: Props = $props();
 
+	const uid = $props.id();
 	let open = $state(false);
+	let isTyping = $state(false);
 	let query = $state('');
+	let activeIndex = $state(-1);
 	let containerEl: HTMLDivElement | undefined = $state();
-	const listboxId = $derived(`${id ?? 'genre'}-listbox`);
+	const listboxId = $derived(`${id ?? `genre-${uid}`}-listbox`);
 
 	let mergedGenres = $derived.by(() => {
 		const seen = new Map<string, string>();
@@ -67,6 +70,7 @@
 	});
 
 	let filteredGenres = $derived.by(() => {
+		if (!isTyping) return mergedGenres;
 		const q = query.trim().toLowerCase();
 		if (!q) return mergedGenres;
 		return mergedGenres.filter((g) => g.toLowerCase().includes(q));
@@ -80,18 +84,28 @@
 
 	function openDropdown() {
 		open = true;
-		query = '';
+		isTyping = false;
+		query = value;
+		activeIndex = -1;
+	}
+
+	function closeDropdown() {
+		open = false;
+		isTyping = false;
+		activeIndex = -1;
 	}
 
 	function selectGenre(next: string) {
 		value = next;
-		query = '';
-		open = false;
+		query = next;
+		closeDropdown();
 	}
 
 	function handleInput(e: Event) {
 		const target = e.currentTarget as HTMLInputElement;
 		query = target.value;
+		isTyping = true;
+		activeIndex = -1;
 		if (allowCustom) {
 			value = target.value;
 		}
@@ -99,27 +113,46 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			open = false;
-			query = '';
-		} else if (e.key === 'Enter' && open) {
+		if (e.key === 'Escape' || e.key === 'Tab') {
+			closeDropdown();
+		} else if (e.key === 'ArrowDown') {
+			e.preventDefault();
+			if (!open) openDropdown();
+			if (filteredGenres.length > 0) {
+				activeIndex = (activeIndex + 1) % filteredGenres.length;
+			}
+		} else if (e.key === 'ArrowUp') {
 			e.preventDefault();
 			if (filteredGenres.length > 0) {
+				activeIndex = activeIndex <= 0 ? filteredGenres.length - 1 : activeIndex - 1;
+			}
+		} else if (e.key === 'Enter' && open) {
+			e.preventDefault();
+			if (activeIndex >= 0 && filteredGenres[activeIndex]) {
+				selectGenre(filteredGenres[activeIndex]);
+				return;
+			}
+			const q = query.trim().toLowerCase();
+			const exact = mergedGenres.find((g) => g.toLowerCase() === q);
+			if (exact) {
+				selectGenre(exact);
+			} else if (filteredGenres.length > 0 && isTyping) {
 				selectGenre(filteredGenres[0]);
 			} else if (allowCustom && query.trim()) {
 				selectGenre(query.trim());
+			} else {
+				closeDropdown();
 			}
 		}
 	}
 
 	function handleWindowClick(e: MouseEvent) {
 		if (open && containerEl && !containerEl.contains(e.target as Node)) {
-			open = false;
-			query = '';
+			closeDropdown();
 		}
 	}
 
-	let displayValue = $derived(open ? query : value);
+	let displayValue = $derived(open && isTyping ? query : value);
 	let effectivePlaceholder = $derived(
 		placeholder ??
 			(includeAllOption
@@ -164,7 +197,7 @@
 			{/if}
 			<button
 				type="button"
-				onclick={() => (open ? (open = false) : openDropdown())}
+				onclick={() => (open ? closeDropdown() : openDropdown())}
 				aria-label={t(lang, 'Buka daftar genre', 'Toggle genre list')}
 				class="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-200/70 hover:text-zinc-700"
 			>
@@ -179,7 +212,7 @@
 			role="listbox"
 			class="absolute right-0 left-0 z-40 mt-1.5 max-h-52 overflow-y-auto rounded-xl border-2 border-zinc-200 bg-white p-1 shadow-lg"
 		>
-			{#if includeAllOption && !query.trim()}
+			{#if includeAllOption && (!isTyping || !query.trim())}
 				<button
 					type="button"
 					role="option"
@@ -196,7 +229,7 @@
 				</button>
 			{/if}
 
-			{#each filteredGenres as option (option)}
+			{#each filteredGenres as option, idx (option)}
 				{@const selected = value.trim().toLowerCase() === option.toLowerCase()}
 				<button
 					type="button"
@@ -205,7 +238,9 @@
 					onclick={() => selectGenre(option)}
 					class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold transition {selected
 						? 'bg-accent-subtle font-extrabold text-accent-text'
-						: 'text-zinc-700 hover:bg-zinc-50'}"
+						: idx === activeIndex
+							? 'bg-zinc-100 text-zinc-900'
+							: 'text-zinc-700 hover:bg-zinc-50'}"
 				>
 					<span class="truncate">{option}</span>
 					{#if selected}
@@ -214,9 +249,11 @@
 				</button>
 			{/each}
 
-			{#if allowCustom && query.trim() && !hasExactMatch}
+			{#if allowCustom && isTyping && query.trim() && !hasExactMatch}
 				<button
 					type="button"
+					role="option"
+					aria-selected={false}
 					onclick={() => selectGenre(query.trim())}
 					class="mt-0.5 flex w-full items-center gap-1.5 rounded-lg border-t border-zinc-100 px-3 py-2 text-left text-xs font-extrabold text-accent transition hover:bg-accent-subtle"
 				>

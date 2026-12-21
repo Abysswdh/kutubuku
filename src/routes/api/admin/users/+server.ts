@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { adminSetUserRole } from '$lib/server/catalog';
+import { toSafeError } from '$lib/server/errors';
 import type { RequestHandler } from './$types';
 
 export const PATCH: RequestHandler = async ({ request, locals }) => {
@@ -12,13 +13,13 @@ export const PATCH: RequestHandler = async ({ request, locals }) => {
 		const userId = String(body.userId ?? '').trim();
 		const role = body.role;
 		if (!userId || (role !== 'user' && role !== 'admin')) {
-			return json({ ok: false, error: 'Invalid userId or role' }, { status: 400 });
+			return json({ ok: false, error: 'ID pengguna atau peran tidak valid.' }, { status: 400 });
 		}
 
 		await adminSetUserRole(userId, role, locals.user.userId);
 		return json({ ok: true });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to update user role';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal memperbarui peran pengguna.');
+		return json({ ok: false, error: message }, { status });
 	}
 };

@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { toSafeError } from '$lib/server/errors';
 import { toggleCelebrateActivity, toggleFollowSobat } from '$lib/server/sobat';
 import type { RequestHandler } from './$types';
 
@@ -17,9 +18,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			const res = await toggleCelebrateActivity(locals.user.userId, body.activityKey);
 			return json({ ok: true, ...res });
 		}
-		return json({ ok: false, error: 'Invalid action' }, { status: 400 });
+		return json({ ok: false, error: 'Aksi tidak valid.' }, { status: 400 });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Request failed';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Permintaan gagal diproses.');
+		return json({ ok: false, error: message }, { status });
 	}
 };

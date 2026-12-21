@@ -30,6 +30,22 @@
 		showMore = false;
 	});
 
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (showMore && e.key === 'Escape') {
+			showMore = false;
+		}
+	}
+
+	function resolveActiveAdminTab(search: string): string {
+		const raw = new URLSearchParams(search).get('tab');
+		if (raw === 'queue' || raw === 'catalog' || raw === 'users' || raw === 'badges') {
+			return raw;
+		}
+		return defaultAdminTab === 'catalog' || defaultAdminTab === 'users' || defaultAdminTab === 'badges'
+			? defaultAdminTab
+			: 'queue';
+	}
+
 	let adminNavItems = $derived<
 		{
 			id: string;
@@ -44,20 +60,14 @@
 			icon: 'inbox',
 			label: t(lang, 'Antrean', 'Queue'),
 			href: '/admin?tab=queue',
-			match: (path, search) =>
-				path === '/admin' &&
-				(search.includes('tab=queue') ||
-					(!search.includes('tab=') && defaultAdminTab === 'queue'))
+			match: (path, search) => path === '/admin' && resolveActiveAdminTab(search) === 'queue'
 		},
 		{
 			id: 'catalog',
 			icon: 'library',
 			label: t(lang, 'Katalog', 'Catalog'),
 			href: '/admin?tab=catalog',
-			match: (path, search) =>
-				path === '/admin' &&
-				(search.includes('tab=catalog') ||
-					(!search.includes('tab=') && defaultAdminTab === 'catalog'))
+			match: (path, search) => path === '/admin' && resolveActiveAdminTab(search) === 'catalog'
 		},
 		{
 			id: 'users',
@@ -65,19 +75,15 @@
 			label: t(lang, 'Pengguna', 'Users'),
 			href: '/admin?tab=users',
 			match: (path, search) =>
-				path === '/admin' &&
-				(search.includes('tab=users') ||
-					(!search.includes('tab=') && defaultAdminTab === 'users'))
+				(path === '/admin' && resolveActiveAdminTab(search) === 'users') ||
+				path.startsWith('/u/')
 		},
 		{
 			id: 'badges',
 			icon: 'award',
 			label: t(lang, 'Lencana', 'Badges'),
 			href: '/admin?tab=badges',
-			match: (path, search) =>
-				path === '/admin' &&
-				(search.includes('tab=badges') ||
-					(!search.includes('tab=') && defaultAdminTab === 'badges'))
+			match: (path, search) => path === '/admin' && resolveActiveAdminTab(search) === 'badges'
 		},
 		{
 			id: 'settings',
@@ -95,6 +101,8 @@
 	);
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 <!-- Dedicated Dark-Slate Admin Backoffice Sidebar (Desktop & Tablet) -->
 <aside
 	aria-label={t(lang, 'Navigasi Konsol Admin', 'Admin Backoffice Navigation')}
@@ -103,7 +111,7 @@
 	<div class="mb-7 flex items-center justify-center lg:justify-between lg:px-2">
 		<a
 			href="/admin"
-			class="flex items-center rounded-xl focus:outline-hidden"
+			class="flex items-center rounded-xl"
 			aria-label="Kutubuku Admin"
 		>
 			<img src="/brand/logo-mark-white.svg" alt="Kutubuku" class="h-8 w-8 object-contain lg:hidden" />
@@ -155,6 +163,7 @@
 			<button
 				type="submit"
 				title={t(lang, 'Keluar', 'Sign Out')}
+				aria-label={t(lang, 'Keluar', 'Sign Out')}
 				class="flex h-10 w-11 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 text-xs font-extrabold text-slate-300 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 lg:w-full lg:px-3"
 			>
 				<Icon name="log-out" class="h-4 w-4 shrink-0" />
@@ -173,8 +182,8 @@
 		class="fixed inset-0 z-40 bg-black/40 md:hidden"
 	></button>
 
-	<div
-		role="menu"
+	<nav
+		aria-label={t(lang, 'Menu Admin Lainnya', 'More admin navigation')}
 		class="fixed right-3 bottom-20 z-50 w-52 rounded-2xl border border-slate-700 bg-slate-900 p-2 shadow-xl md:hidden"
 	>
 		{#each mobileOverflow as item (item.id)}
@@ -191,13 +200,13 @@
 				<span>{item.label}</span>
 			</a>
 		{/each}
-	</div>
+	</nav>
 {/if}
 
 <!-- Mobile Bottom Bar (Dark Slate Admin) -->
 <nav
 	aria-label={t(lang, 'Navigasi Bawah Admin', 'Mobile Admin Navigation')}
-	class="fixed right-0 bottom-0 left-0 z-40 flex items-center justify-around border-t border-slate-800 bg-slate-900 px-2 py-2 md:hidden"
+	class="fixed right-0 bottom-0 left-0 z-40 flex items-center justify-around border-t border-slate-800 bg-slate-900 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden"
 >
 	{#each mobilePrimary as item (item.id)}
 		{@const isActive = item.match(currentPath, currentSearch)}

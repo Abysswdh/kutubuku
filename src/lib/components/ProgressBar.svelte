@@ -44,10 +44,10 @@
 	<div
 		class="relative w-full overflow-hidden rounded-full bg-zinc-100 {heightClass} border border-zinc-200/50"
 		role="progressbar"
-		aria-valuenow={value}
+		aria-valuenow={Math.min(value, max)}
 		aria-valuemin={0}
 		aria-valuemax={max}
-		aria-label={ariaLabel ?? label ?? 'Progress'}
+		aria-label={ariaLabel ?? label ?? sublabel ?? 'Progress'}
 	>
 		<div
 			class="h-full rounded-full bg-accent transition-all duration-300 ease-out"

@@ -32,7 +32,7 @@ export interface AddBookInput {
 	isbn13?: string;
 	genre?: string;
 	totalPages: number;
-	status: 'reading' | 'want_to_read';
+	status: BookStatus;
 }
 
 /**

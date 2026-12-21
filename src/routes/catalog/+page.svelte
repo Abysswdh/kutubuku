@@ -5,6 +5,7 @@
 	import BookCover from '$lib/components/BookCover.svelte';
 	import GenreSelect from '$lib/components/GenreSelect.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import Mascot from '$lib/components/Mascot.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -14,6 +15,7 @@
 	let search = $state('');
 	let selectedGenre = $state('');
 	let addingId = $state<string | null>(null);
+	let errorMsg = $state<string | null>(null);
 
 	let catalogGenres = $derived.by(() => {
 		const set = new Set<string>(genres);
@@ -40,33 +42,57 @@
 
 	async function handleAddToShelf(bookId: string) {
 		addingId = bookId;
+		errorMsg = null;
 		try {
-			await fetch('/api/books', {
+			const res = await fetch('/api/books', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ existingBookId: bookId, status: 'planned' })
 			});
+			const json = await res.json();
+			if (!res.ok || !json.ok) {
+				errorMsg = json.error ?? t(lang, 'Gagal menambahkan buku ke rak.', 'Could not add book to shelf.');
+				return;
+			}
 			await invalidateAll();
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi sebentar.', 'Network error. Please try again.');
 		} finally {
 			addingId = null;
 		}
 	}
 </script>
 
+<svelte:head>
+	<title>{t(lang, 'Katalog Terverifikasi — Kutubuku', 'Verified Catalog — Kutubuku')}</title>
+</svelte:head>
+
 <div class="space-y-5">
-	<div class="flex items-center justify-between gap-2">
-		<div>
+	<div class="flex items-start justify-between gap-3">
+		<div class="min-w-0">
 			<h1 class="text-xl font-extrabold tracking-tight text-zinc-900">
 				{t(lang, 'Katalog Terverifikasi', 'Verified Catalog')}
 			</h1>
-			<p class="text-xs font-semibold text-zinc-400">
+			<p class="text-xs font-medium text-zinc-500">
 				{t(lang, 'Daftar buku resmi yang telah diverifikasi moderator Kutubuku.', 'Official books verified by Kutubuku moderators.')}
 			</p>
 		</div>
-		<span class="rounded-lg bg-accent-subtle px-2.5 py-1 text-xs font-extrabold text-accent-text">
+		<span class="shrink-0 rounded-lg bg-accent-subtle px-2.5 py-1 text-xs font-extrabold text-accent-text">
 			{filtered.length} {t(lang, 'buku', 'books')}
 		</span>
 	</div>
+
+	{#if errorMsg}
+		<div class="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
+			<span class="inline-flex items-center gap-2">
+				<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
+				<span>{errorMsg}</span>
+			</span>
+			<button type="button" onclick={() => (errorMsg = null)} aria-label={t(lang, 'Tutup', 'Dismiss')}>
+				<Icon name="x" class="h-4 w-4" />
+			</button>
+		</div>
+	{/if}
 
 	<!-- Search + Searchable Genre Dropdown Filter -->
 	<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
@@ -97,8 +123,8 @@
 
 	{#if filtered.length === 0}
 		<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-8 text-center space-y-2.5">
-			<div class="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-400">
-				<Icon name="library" class="h-5 w-5" />
+			<div class="mx-auto flex justify-center">
+				<Mascot mood="thinking" size="lg" label={t(lang, 'Kutu mencari buku', 'Kutu searching for books')} />
 			</div>
 			<p class="text-xs font-bold text-zinc-500">
 				{t(lang, 'Tidak ada buku terverifikasi yang cocok dengan pencarianmu.', 'No verified books matched your search.')}
@@ -113,10 +139,10 @@
 	{:else}
 		<div class="space-y-3">
 			{#each filtered as book (book.bookId)}
-				<article class="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs transition hover:border-accent/30 hover:shadow-md">
+				<article class="flex flex-col gap-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs transition hover:border-accent/30 hover:shadow-md sm:flex-row sm:items-center sm:justify-between">
 					<div class="flex min-w-0 items-center gap-3.5">
 						<BookCover title={book.title} author={book.author} genre={book.genre} size="sm" />
-						<div class="min-w-0 space-y-1">
+						<div class="min-w-0 flex-1 space-y-1">
 							<div class="flex flex-wrap items-center gap-1.5">
 								<span class="inline-flex items-center gap-1 rounded-md bg-accent-subtle px-2 py-0.5 text-[10px] font-extrabold text-accent-text uppercase">
 									<Icon name="check" class="h-3 w-3" strokeWidth={2.6} />
@@ -139,22 +165,25 @@
 					<div class="shrink-0">
 						{#if !data.isLoggedIn}
 							<a
-								href="/auth"
-								class="inline-flex items-center rounded-xl border-2 border-zinc-200 bg-white px-3 py-2 text-xs font-extrabold text-zinc-600 transition hover:border-accent hover:text-accent"
+								href="/auth?mode=login"
+								class="inline-flex w-full items-center justify-center rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2 text-xs font-extrabold text-zinc-600 transition hover:border-accent hover:text-accent sm:w-auto"
 							>
 								{t(lang, 'Masuk', 'Sign In')}
 							</a>
 						{:else if book.onShelf}
-							<span class="inline-flex items-center gap-1 rounded-xl border border-accent/25 bg-accent-subtle px-3 py-2 text-xs font-extrabold text-accent-text">
+							<a
+								href="/books/{book.bookId}"
+								class="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-accent/25 bg-accent-subtle px-3.5 py-2 text-xs font-extrabold text-accent-text transition hover:bg-accent-muted sm:w-auto"
+							>
 								<Icon name="check" class="h-3.5 w-3.5" />
-								{t(lang, 'Di Rak', 'On Shelf')}
-							</span>
+								<span>{t(lang, 'Buka di Rak', 'Open on Shelf')}</span>
+							</a>
 						{:else}
 							<button
 								type="button"
 								disabled={addingId === book.bookId}
 								onclick={() => handleAddToShelf(book.bookId)}
-								class="inline-flex items-center gap-1 rounded-xl bg-accent px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-accent-hover disabled:opacity-50"
+								class="btn-tactile inline-flex w-full items-center justify-center gap-1.5 rounded-xl border-teal-900 bg-accent px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-accent-hover disabled:opacity-50 sm:w-auto"
 							>
 								<Icon name="plus" class="h-3.5 w-3.5" />
 								<span>{addingId === book.bookId ? t(lang, 'Menambahkan...', 'Adding...') : t(lang, 'Tambah ke Rak', 'Add to Shelf')}</span>

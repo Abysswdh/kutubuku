@@ -103,12 +103,38 @@
 	let badgeCriteriaType = $state<AdminBadgeRow['criteriaType']>('streak_days');
 	let badgeCriteriaValue = $state('7');
 	let isCreatingBadge = $state(false);
+	let createError = $state<string | null>(null);
 
 	$effect(() => {
 		activeTab;
 		editingBookId = null;
 		confirmDeleteId = null;
+		feedback = null;
+		errorMsg = null;
 	});
+
+	function handleAdminKeydown(e: KeyboardEvent) {
+		if (showCreateModal && e.key === 'Escape') {
+			showCreateModal = false;
+			createError = null;
+		}
+	}
+
+	function statusLabel(status: VerificationStatus): string {
+		if (status === 'verified') return t(lang, 'Terverifikasi', 'Verified');
+		if (status === 'pending') return t(lang, 'Menunggu', 'Pending');
+		return t(lang, 'Ditolak', 'Rejected');
+	}
+
+	function roleLabel(role: 'user' | 'admin'): string {
+		return role === 'admin' ? 'Admin' : t(lang, 'Pembaca', 'Reader');
+	}
+
+	function criteriaLabel(type: AdminBadgeRow['criteriaType']): string {
+		if (type === 'streak_days') return t(lang, 'Hari Streak', 'Streak Days');
+		if (type === 'books_finished') return t(lang, 'Buku Selesai', 'Books Finished');
+		return t(lang, 'Halaman Dibaca', 'Pages Read');
+	}
 
 	function otherDuplicates(book: CatalogBook): string[] {
 		const ids = duplicateMap.get(book.title.trim().toLowerCase()) ?? [];
@@ -127,6 +153,17 @@
 	}
 
 	async function moderate(bookId: string, status: VerificationStatus, withEdits = false) {
+		if (withEdits) {
+			if (!editTitle.trim()) {
+				errorMsg = t(lang, 'Judul buku wajib diisi.', 'Book title is required.');
+				return;
+			}
+			if (!Number.isFinite(Number(editPages)) || Number(editPages) < 1) {
+				errorMsg = t(lang, 'Jumlah halaman minimal 1.', 'Page count must be at least 1.');
+				return;
+			}
+		}
+
 		busyId = bookId;
 		feedback = null;
 		errorMsg = null;
@@ -150,17 +187,19 @@
 				body: JSON.stringify(payload)
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Moderasi gagal.', 'Moderation failed.');
 				return;
 			}
 			editingBookId = null;
 			feedback = t(
 				lang,
-				`${bookId} diperbarui (${status.toUpperCase()}).`,
-				`Updated ${bookId} (${status.toUpperCase()}).`
+				`${bookId} diperbarui (${statusLabel(status)}).`,
+				`Updated ${bookId} (${statusLabel(status)}).`
 			);
 			await invalidateAll();
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			busyId = null;
 		}
@@ -177,7 +216,7 @@
 				body: JSON.stringify({ bookId })
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Gagal menghapus buku.', 'Could not delete book.');
 				return;
 			}
@@ -189,6 +228,8 @@
 				`Permanently deleted ${bookId} from database.`
 			);
 			await invalidateAll();
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			busyId = null;
 		}
@@ -198,7 +239,7 @@
 		e.preventDefault();
 		isCreating = true;
 		feedback = null;
-		errorMsg = null;
+		createError = null;
 		try {
 			const res = await fetch('/api/admin/books', {
 				method: 'POST',
@@ -213,8 +254,8 @@
 				})
 			});
 			const json = await res.json();
-			if (!json.ok) {
-				errorMsg = json.error ?? t(lang, 'Gagal menambahkan buku resmi.', 'Failed to add official book.');
+			if (!res.ok || !json.ok) {
+				createError = json.error ?? t(lang, 'Gagal menambahkan buku resmi.', 'Failed to add official book.');
 				return;
 			}
 			newTitle = '';
@@ -230,6 +271,8 @@
 				`Added verified book ${json.bookId} to Master Catalog!`
 			);
 			await invalidateAll();
+		} catch {
+			createError = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			isCreating = false;
 		}
@@ -247,16 +290,18 @@
 				body: JSON.stringify({ userId, role: nextRole })
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Gagal mengubah peran.', 'Failed to update role.');
 				return;
 			}
 			feedback = t(
 				lang,
-				`Peran ${userId} diubah ke ${nextRole.toUpperCase()}.`,
-				`Updated ${userId} role to ${nextRole.toUpperCase()}.`
+				`Peran ${userId} diubah menjadi ${roleLabel(nextRole)}.`,
+				`Updated ${userId} role to ${roleLabel(nextRole)}.`
 			);
 			await invalidateAll();
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			busyId = null;
 		}
@@ -279,7 +324,7 @@
 				})
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Gagal membuat lencana.', 'Failed to create badge.');
 				return;
 			}
@@ -288,6 +333,8 @@
 			badgeCriteriaValue = '7';
 			feedback = t(lang, `Lencana ${json.badgeId} berhasil dibuat!`, `Created badge ${json.badgeId}!`);
 			await invalidateAll();
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			isCreatingBadge = false;
 		}
@@ -304,18 +351,26 @@
 				body: JSON.stringify({ badgeId })
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Gagal menghapus lencana.', 'Failed to delete badge.');
 				return;
 			}
 			confirmDeleteId = null;
 			feedback = t(lang, `Lencana ${badgeId} dihapus.`, `Deleted badge ${badgeId}.`);
 			await invalidateAll();
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			busyId = null;
 		}
 	}
 </script>
+
+<svelte:window onkeydown={handleAdminKeydown} />
+
+<svelte:head>
+	<title>{t(lang, 'Panel Admin — Kutubuku', 'Admin Console — Kutubuku')}</title>
+</svelte:head>
 
 <div class="space-y-6">
 	<!-- Focused Section Header -->
@@ -598,37 +653,37 @@
 					{t(lang, 'Tidak ada buku yang cocok dengan filter.', 'No books matched your filter.')}
 				</div>
 			{:else}
-				<!-- Desktop Table View -->
-				<div class="hidden overflow-hidden rounded-2xl border-2 border-zinc-200 bg-white lg:block">
+				<!-- Desktop Table View (no overflow-hidden so GenreSelect dropdown never clips) -->
+				<div class="hidden rounded-2xl border border-slate-200 bg-white shadow-xs lg:block">
 					<table class="w-full text-left text-xs">
-						<thead class="border-b border-zinc-200 bg-zinc-50 text-[11px] font-extrabold text-zinc-500 uppercase">
+						<thead class="border-b border-slate-200 bg-slate-50 text-[11px] font-extrabold text-slate-500 uppercase">
 							<tr>
-								<th class="px-4 py-3">{t(lang, 'Buku', 'Book')}</th>
+								<th class="rounded-tl-2xl px-4 py-3">{t(lang, 'Buku', 'Book')}</th>
 								<th class="px-4 py-3">{t(lang, 'Penulis & Penerbit', 'Author & Publisher')}</th>
 								<th class="px-4 py-3">{t(lang, 'Genre & Hlm', 'Genre & Pages')}</th>
 								<th class="px-4 py-3">{t(lang, 'Rak', 'Shelves')}</th>
 								<th class="px-4 py-3">Status</th>
-								<th class="px-4 py-3 text-right">{t(lang, 'Aksi', 'Actions')}</th>
+								<th class="rounded-tr-2xl px-4 py-3 text-right">{t(lang, 'Aksi', 'Actions')}</th>
 							</tr>
 						</thead>
-						<tbody class="divide-y divide-zinc-100">
+						<tbody class="divide-y divide-slate-100">
 							{#each filteredBooks as book (book.bookId)}
-								<tr class="hover:bg-zinc-50/70">
+								<tr class="hover:bg-slate-50/70">
 									<td class="px-4 py-3">
-										<div class="font-extrabold text-zinc-900">{book.title}</div>
-										<div class="text-[11px] font-bold text-zinc-400">
+										<div class="font-extrabold text-slate-900">{book.title}</div>
+										<div class="text-[11px] font-bold text-slate-400">
 											{book.bookId}{#if book.isbn13} · {book.isbn13}{/if}
 										</div>
 									</td>
 									<td class="px-4 py-3">
-										<div class="font-semibold text-zinc-800">{book.author}</div>
-										<div class="text-[11px] text-zinc-400">{book.publisher}</div>
+										<div class="font-semibold text-slate-800">{book.author}</div>
+										<div class="text-[11px] text-slate-400">{book.publisher}</div>
 									</td>
 									<td class="px-4 py-3">
-										<span class="rounded-md bg-zinc-100 px-2 py-0.5 text-[10px] font-bold text-zinc-600">{book.genre}</span>
-										<div class="mt-1 text-[11px] font-bold text-zinc-400">{book.pageCount} {t(lang, 'hlm', 'p')}</div>
+										<span class="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">{book.genre}</span>
+										<div class="mt-1 text-[11px] font-bold text-slate-400">{book.pageCount} {t(lang, 'hlm', 'p')}</div>
 									</td>
-									<td class="px-4 py-3 font-bold text-zinc-600">
+									<td class="px-4 py-3 font-bold text-slate-600">
 										{book.shelfCount ?? 0}
 									</td>
 									<td class="px-4 py-3">
@@ -639,7 +694,7 @@
 													? 'bg-reward-subtle text-reward-text'
 													: 'bg-red-50 text-red-600'}"
 										>
-											{book.verificationStatus}
+											{statusLabel(book.verificationStatus)}
 										</span>
 									</td>
 									<td class="px-4 py-3">
@@ -647,7 +702,7 @@
 											<button
 												type="button"
 												onclick={() => (editingBookId === book.bookId ? (editingBookId = null) : startEdit(book))}
-												class="rounded-lg border border-zinc-200 px-2.5 py-1 text-[11px] font-bold text-zinc-600 hover:bg-zinc-50"
+												class="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
 											>
 												{editingBookId === book.bookId ? t(lang, 'Tutup', 'Close') : 'Edit'}
 											</button>
@@ -665,7 +720,7 @@
 													type="button"
 													disabled={busyId === book.bookId}
 													onclick={() => moderate(book.bookId, 'pending')}
-													class="rounded-lg border border-zinc-200 px-2.5 py-1 text-[11px] font-bold text-zinc-500 hover:bg-zinc-50 disabled:opacity-50"
+													class="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-50 disabled:opacity-50"
 												>
 													{t(lang, 'Batal Verif', 'Unverify')}
 												</button>
@@ -677,13 +732,15 @@
 													onclick={() => deleteBookPermanently(book.bookId)}
 													class="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-red-700"
 												>
-													{t(lang, 'Yakin', 'Confirm')}
+													{book.shelfCount
+														? t(lang, `Hapus (${book.shelfCount} rak)`, `Delete (${book.shelfCount} shelves)`)
+														: t(lang, 'Yakin Hapus', 'Confirm')}
 												</button>
 												<button
 													type="button"
 													onclick={() => (confirmDeleteId = null)}
 													aria-label={t(lang, 'Batal', 'Cancel')}
-													class="rounded-lg border border-zinc-200 p-1 text-zinc-500 hover:bg-zinc-50"
+													class="rounded-lg border border-slate-200 p-1 text-slate-500 hover:bg-slate-50"
 												>
 													<Icon name="x" class="h-3.5 w-3.5" />
 												</button>
@@ -700,15 +757,15 @@
 									</td>
 								</tr>
 								{#if editingBookId === book.bookId}
-									<tr class="bg-zinc-50">
+									<tr class="bg-slate-50">
 										<td colspan="6" class="px-4 py-3">
 											<div class="grid grid-cols-6 gap-2">
-												<input type="text" bind:value={editTitle} placeholder={t(lang, 'Judul', 'Title')} class="col-span-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
-												<input type="text" bind:value={editAuthor} placeholder={t(lang, 'Penulis', 'Author')} class="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
-												<input type="text" bind:value={editPublisher} placeholder={t(lang, 'Penerbit', 'Publisher')} class="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
+												<input type="text" bind:value={editTitle} aria-label={t(lang, 'Judul', 'Title')} placeholder={t(lang, 'Judul', 'Title')} class="col-span-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold" />
+												<input type="text" bind:value={editAuthor} aria-label={t(lang, 'Penulis', 'Author')} placeholder={t(lang, 'Penulis', 'Author')} class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold" />
+												<input type="text" bind:value={editPublisher} aria-label={t(lang, 'Penerbit', 'Publisher')} placeholder={t(lang, 'Penerbit', 'Publisher')} class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold" />
 												<GenreSelect bind:value={editGenre} {genres} inputClass="bg-white" {lang} />
-												<input type="number" min="1" bind:value={editPages} placeholder={t(lang, 'Halaman', 'Pages')} class="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
-												<input type="text" bind:value={editIsbn} placeholder={t(lang, 'ISBN-13 (13 digit, opsional)', 'ISBN-13 (13 digits, optional)')} class="col-span-4 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold" />
+												<input type="number" min="1" bind:value={editPages} aria-label={t(lang, 'Halaman', 'Pages')} placeholder={t(lang, 'Halaman', 'Pages')} class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold" />
+												<input type="text" bind:value={editIsbn} aria-label="ISBN-13" placeholder={t(lang, 'ISBN-13 (13 digit, opsional)', 'ISBN-13 (13 digits, optional)')} class="col-span-4 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold" />
 												<button
 													type="button"
 													disabled={busyId === book.bookId}
@@ -729,83 +786,83 @@
 				<!-- Mobile / Tablet Card View -->
 				<div class="space-y-2.5 lg:hidden">
 					{#each filteredBooks as book (book.bookId)}
-						<article class="rounded-2xl border-2 border-zinc-200 bg-white p-3.5 space-y-3">
-							<div class="flex items-start justify-between gap-3">
-								<div class="min-w-0">
-									<div class="flex items-center gap-1.5">
-										<span
-											class="rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase {book.verificationStatus === 'verified'
-												? 'bg-accent-subtle text-accent-text'
-												: book.verificationStatus === 'pending'
-													? 'bg-reward-subtle text-reward-text'
-													: 'bg-red-50 text-red-600'}"
-										>
-											{book.verificationStatus}
-										</span>
-										<span class="text-[11px] font-bold text-zinc-400">
-											{book.bookId} · {book.pageCount}{t(lang, ' hlm', 'p')} · {book.shelfCount ?? 0} {t(lang, 'rak', 'shelves')}
-										</span>
-									</div>
-									<div class="mt-0.5 truncate text-sm font-extrabold text-zinc-900">{book.title}</div>
-									<div class="truncate text-xs font-semibold text-zinc-500">
-										{book.author} · {book.publisher} · {book.genre}
-									</div>
+						<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+							<div class="space-y-1">
+								<div class="flex flex-wrap items-center gap-1.5">
+									<span
+										class="rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase {book.verificationStatus === 'verified'
+											? 'bg-accent-subtle text-accent-text'
+											: book.verificationStatus === 'pending'
+												? 'bg-reward-subtle text-reward-text'
+												: 'bg-red-50 text-red-600'}"
+									>
+										{statusLabel(book.verificationStatus)}
+									</span>
+									<span class="text-[11px] font-bold text-slate-400">
+										{book.bookId} · {book.pageCount} {t(lang, 'hlm', 'p')} · {book.shelfCount ?? 0} {t(lang, 'rak', 'shelves')}
+									</span>
 								</div>
+								<div class="truncate text-sm font-extrabold text-slate-900">{book.title}</div>
+								<div class="truncate text-xs font-semibold text-slate-500">
+									{book.author} · {book.publisher} · {book.genre}
+								</div>
+							</div>
 
-								<div class="flex shrink-0 items-center gap-1.5">
+							<div class="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+								<button
+									type="button"
+									onclick={() => (editingBookId === book.bookId ? (editingBookId = null) : startEdit(book))}
+									class="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+								>
+									{editingBookId === book.bookId ? t(lang, 'Tutup', 'Close') : 'Edit'}
+								</button>
+								{#if book.verificationStatus !== 'verified'}
 									<button
 										type="button"
-										onclick={() => (editingBookId === book.bookId ? (editingBookId = null) : startEdit(book))}
-										class="rounded-xl border border-zinc-200 px-2.5 py-1.5 text-xs font-bold text-zinc-600 hover:bg-zinc-50"
+										disabled={busyId === book.bookId}
+										onclick={() => moderate(book.bookId, 'verified')}
+										class="rounded-xl bg-accent px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
 									>
-										{editingBookId === book.bookId ? t(lang, 'Tutup', 'Close') : 'Edit'}
+										{t(lang, 'Verifikasi', 'Verify')}
 									</button>
-									{#if book.verificationStatus !== 'verified'}
-										<button
-											type="button"
-											disabled={busyId === book.bookId}
-											onclick={() => moderate(book.bookId, 'verified')}
-											class="rounded-xl bg-accent px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
-										>
-											{t(lang, 'Verifikasi', 'Verify')}
-										</button>
-									{:else}
-										<button
-											type="button"
-											disabled={busyId === book.bookId}
-											onclick={() => moderate(book.bookId, 'pending')}
-											class="rounded-xl border border-zinc-200 px-2.5 py-1.5 text-xs font-bold text-zinc-500 hover:bg-zinc-50 disabled:opacity-50"
-										>
-											{t(lang, 'Batal Verif', 'Unverify')}
-										</button>
-									{/if}
-									{#if confirmDeleteId === book.bookId}
-										<button
-											type="button"
-											disabled={busyId === book.bookId}
-											onclick={() => deleteBookPermanently(book.bookId)}
-											class="rounded-xl bg-red-600 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-red-700"
-										>
-											{t(lang, 'Yakin', 'Confirm')}
-										</button>
-										<button
-											type="button"
-											onclick={() => (confirmDeleteId = null)}
-											aria-label={t(lang, 'Batal', 'Cancel')}
-											class="rounded-xl border border-zinc-200 p-1.5 text-zinc-500"
-										>
-											<Icon name="x" class="h-3.5 w-3.5" />
-										</button>
-									{:else}
-										<button
-											type="button"
-											onclick={() => (confirmDeleteId = book.bookId)}
-											class="rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-extrabold text-red-600 hover:bg-red-100"
-										>
-											{t(lang, 'Hapus', 'Delete')}
-										</button>
-									{/if}
-								</div>
+								{:else}
+									<button
+										type="button"
+										disabled={busyId === book.bookId}
+										onclick={() => moderate(book.bookId, 'pending')}
+										class="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-500 hover:bg-slate-50 disabled:opacity-50"
+									>
+										{t(lang, 'Batal Verif', 'Unverify')}
+									</button>
+								{/if}
+								{#if confirmDeleteId === book.bookId}
+									<button
+										type="button"
+										disabled={busyId === book.bookId}
+										onclick={() => deleteBookPermanently(book.bookId)}
+										class="rounded-xl bg-red-600 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-red-700"
+									>
+										{book.shelfCount
+											? t(lang, `Hapus (${book.shelfCount} rak)`, `Delete (${book.shelfCount} shelves)`)
+											: t(lang, 'Yakin Hapus', 'Confirm')}
+									</button>
+									<button
+										type="button"
+										onclick={() => (confirmDeleteId = null)}
+										aria-label={t(lang, 'Batal', 'Cancel')}
+										class="rounded-xl border border-slate-200 p-1.5 text-slate-500"
+									>
+										<Icon name="x" class="h-3.5 w-3.5" />
+									</button>
+								{:else}
+									<button
+										type="button"
+										onclick={() => (confirmDeleteId = book.bookId)}
+										class="rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-extrabold text-red-600 hover:bg-red-100"
+									>
+										{t(lang, 'Hapus', 'Delete')}
+									</button>
+								{/if}
 							</div>
 
 							{#if editingBookId === book.bookId}
@@ -895,23 +952,23 @@
 											<span
 												class="rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase {u.role === 'admin'
 													? 'bg-reward-subtle text-reward-text'
-													: 'bg-zinc-100 text-zinc-600'}"
+													: 'bg-slate-100 text-slate-600'}"
 											>
-												{u.role}
+												{roleLabel(u.role)}
 											</span>
 											<span class="rounded-md bg-accent-subtle px-2 py-0.5 text-[10px] font-bold text-accent-text uppercase">
 												{u.authMethod}
 											</span>
 										</div>
 									</td>
-									<td class="px-4 py-3 font-semibold text-zinc-600">
+									<td class="px-4 py-3 font-semibold text-slate-600">
 										{#if u.role === 'admin'}
-											<span class="text-zinc-400">{t(lang, 'Akun Admin', 'Admin Account')}</span>
+											<span class="text-slate-400">{t(lang, 'Akun Admin', 'Admin Account')}</span>
 										{:else}
 											<div class="flex items-center gap-3">
 												<span class="inline-flex items-center gap-1">
 													<Icon name="flame" class="h-3.5 w-3.5 text-reward" />
-													{u.streakDays}{t(lang, 'h', 'd')}
+													{u.streakDays} {t(lang, 'hr', 'd')}
 												</span>
 												<span class="inline-flex items-center gap-1">
 													<Icon name="book-open" class="h-3.5 w-3.5 text-accent" />
@@ -952,33 +1009,33 @@
 				<!-- Mobile / Tablet Card View -->
 				<div class="space-y-2.5 lg:hidden">
 					{#each filteredUsers as u (u.userId)}
-						<div class="flex items-center justify-between gap-3 rounded-2xl border-2 border-zinc-200 bg-white p-3.5">
+						<div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
 							<div class="min-w-0 space-y-0.5">
 								<div class="flex flex-wrap items-center gap-1.5">
 									<span
 										class="rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase {u.role === 'admin'
 											? 'bg-reward-subtle text-reward-text'
-											: 'bg-zinc-100 text-zinc-600'}"
+											: 'bg-slate-100 text-slate-600'}"
 									>
-										{u.role}
+										{roleLabel(u.role)}
 									</span>
 									<span class="rounded-md bg-accent-subtle px-2 py-0.5 text-[10px] font-bold text-accent-text uppercase">
 										{u.authMethod}
 									</span>
-									<span class="text-[11px] font-bold text-zinc-400">{u.userId}</span>
+									<span class="text-[11px] font-bold text-slate-400">{u.userId}</span>
 								</div>
-								<div class="truncate text-sm font-extrabold text-zinc-900">
+								<div class="truncate text-sm font-extrabold text-slate-900">
 									{u.userName}
 									{#if u.userId === data.currentUserId}
 										<span class="text-xs font-bold text-accent">({t(lang, 'Kamu', 'You')})</span>
 									{/if}
 								</div>
-								<div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-zinc-500">
+								<div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">
 									<span class="truncate">{u.userEmail}</span>
 									{#if u.role !== 'admin'}
 										<span class="inline-flex items-center gap-1">
 											<Icon name="flame" class="h-3 w-3 text-reward" />
-											{u.streakDays}{t(lang, 'h', 'd')}
+											{u.streakDays} {t(lang, 'hr', 'd')}
 										</span>
 										<span class="inline-flex items-center gap-1">
 											<Icon name="book-open" class="h-3 w-3 text-accent" />
@@ -988,11 +1045,11 @@
 								</div>
 							</div>
 
-							<div class="flex shrink-0 items-center gap-1.5">
+							<div class="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
 								{#if u.role !== 'admin'}
 									<a
 										href="/u/{u.userId}"
-										class="rounded-xl border border-zinc-200 px-2.5 py-1.5 text-xs font-bold text-zinc-600 hover:bg-zinc-50"
+										class="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
 									>
 										{t(lang, 'Profil', 'Profile')}
 									</a>
@@ -1002,7 +1059,7 @@
 									disabled={busyId === u.userId || u.userId === data.currentUserId}
 									onclick={() => toggleUserRole(u.userId, u.role)}
 									class="rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-40 {u.role === 'admin'
-										? 'border-zinc-200 bg-white text-zinc-600 hover:border-red-200 hover:bg-red-50 hover:text-red-600'
+										? 'border-slate-200 bg-white text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-red-600'
 										: 'border-accent bg-accent text-white hover:bg-accent-hover'}"
 								>
 									{u.role === 'admin' ? t(lang, 'Cabut Admin', 'Revoke Admin') : t(lang, 'Jadikan Admin', 'Make Admin')}
@@ -1066,56 +1123,64 @@
 			</form>
 
 			<div class="space-y-2.5 lg:col-span-7">
-				{#each data.badges as badge (badge.badgeId)}
-					<div class="flex items-center justify-between gap-3 rounded-2xl border-2 border-zinc-200 bg-white p-3.5">
-						<div class="min-w-0">
-							<div class="flex items-center gap-1.5">
-								<span class="rounded-md bg-reward-subtle px-2 py-0.5 text-[10px] font-extrabold text-reward-text uppercase">
-									{badge.criteriaType.replace('_', ' ')} ≥ {badge.criteriaValue}
-								</span>
-								<span class="text-[11px] font-bold text-zinc-400">
-									{badge.badgeId} · {badge.unlockedCount} {t(lang, 'terbuka', 'unlocked')}
-								</span>
-							</div>
-							<div class="mt-0.5 flex items-center gap-1.5 truncate text-sm font-extrabold text-zinc-900">
-								<Icon name="award" class="h-4 w-4 shrink-0 text-reward" />
-								<span class="truncate">{badge.badgeName}</span>
-							</div>
-							<div class="truncate text-xs font-medium text-zinc-500">{badge.description}</div>
-						</div>
-
-						<div class="shrink-0">
-							{#if confirmDeleteId === badge.badgeId}
-								<div class="flex items-center gap-1">
-									<button
-										type="button"
-										disabled={busyId === badge.badgeId}
-										onclick={() => deleteBadge(badge.badgeId)}
-										class="rounded-xl bg-red-600 px-2.5 py-1.5 text-xs font-extrabold text-white"
-									>
-										{t(lang, 'Yakin', 'Confirm')}
-									</button>
-									<button
-										type="button"
-										onclick={() => (confirmDeleteId = null)}
-										aria-label={t(lang, 'Batal', 'Cancel')}
-										class="rounded-xl border border-zinc-200 p-1.5 text-zinc-500"
-									>
-										<Icon name="x" class="h-3.5 w-3.5" />
-									</button>
-								</div>
-							{:else}
-								<button
-									type="button"
-									onclick={() => (confirmDeleteId = badge.badgeId)}
-									class="rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-extrabold text-red-600 hover:bg-red-100"
-								>
-									{t(lang, 'Hapus', 'Delete')}
-								</button>
-							{/if}
-						</div>
+				{#if data.badges.length === 0}
+					<div class="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-8 text-center text-xs font-bold text-slate-400">
+						{t(lang, 'Belum ada lencana pencapaian. Buat lencana pertama di formulir samping.', 'No achievement badges yet. Create your first badge using the form.')}
 					</div>
-				{/each}
+				{:else}
+					{#each data.badges as badge (badge.badgeId)}
+						<div class="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+							<div class="min-w-0">
+								<div class="flex flex-wrap items-center gap-1.5">
+									<span class="rounded-md bg-reward-subtle px-2 py-0.5 text-[10px] font-extrabold text-reward-text uppercase">
+										{criteriaLabel(badge.criteriaType)} ≥ {badge.criteriaValue}
+									</span>
+									<span class="text-[11px] font-bold text-slate-400">
+										{badge.badgeId} · {badge.unlockedCount} {t(lang, 'terbuka', 'unlocked')}
+									</span>
+								</div>
+								<div class="mt-0.5 flex items-center gap-1.5 truncate text-sm font-extrabold text-slate-900">
+									<Icon name="award" class="h-4 w-4 shrink-0 text-reward" />
+									<span class="truncate">{badge.badgeName}</span>
+								</div>
+								<div class="truncate text-xs font-medium text-slate-500">{badge.description}</div>
+							</div>
+
+							<div class="shrink-0">
+								{#if confirmDeleteId === badge.badgeId}
+									<div class="flex items-center gap-1">
+										<button
+											type="button"
+											disabled={busyId === badge.badgeId}
+											onclick={() => deleteBadge(badge.badgeId)}
+											class="rounded-xl bg-red-600 px-2.5 py-1.5 text-xs font-extrabold text-white"
+										>
+											{badge.unlockedCount
+												? t(lang, `Hapus (${badge.unlockedCount})`, `Delete (${badge.unlockedCount})`)
+												: t(lang, 'Yakin', 'Confirm')}
+										</button>
+										<button
+											type="button"
+											onclick={() => (confirmDeleteId = null)}
+											aria-label={t(lang, 'Batal', 'Cancel')}
+											class="rounded-xl border border-slate-200 p-1.5 text-slate-500"
+										>
+											<Icon name="x" class="h-3.5 w-3.5" />
+										</button>
+									</div>
+								{:else}
+									<button
+										type="button"
+										onclick={() => (confirmDeleteId = badge.badgeId)}
+										class="rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-extrabold text-red-600 hover:bg-red-100"
+									>
+										{t(lang, 'Hapus', 'Delete')}
+									</button>
+								{/if}
+							</div>
+						</div>
+					{/each}
+				{/if}
 			</div>
 		</div>
 	{/if}
@@ -1123,53 +1188,74 @@
 
 <!-- Create Official Book Modal -->
 {#if showCreateModal}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
+	<div
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="create-book-modal-title"
+		class="fixed inset-0 z-50 flex items-center justify-center p-4"
+	>
 		<button
 			type="button"
 			aria-label={t(lang, 'Tutup modal', 'Close modal')}
-			onclick={() => (showCreateModal = false)}
-			class="fixed inset-0 bg-black/40"
+			onclick={() => {
+				showCreateModal = false;
+				createError = null;
+			}}
+			class="fixed inset-0 bg-black/45"
 		></button>
 
 		<form
 			onsubmit={handleCreateOfficial}
-			class="relative z-10 w-full max-w-lg rounded-2xl border-2 border-zinc-200 bg-white p-6 shadow-xl space-y-3.5"
+			class="relative z-10 w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-3.5"
 		>
 			<div class="flex items-center justify-between">
-				<h2 class="text-base font-extrabold text-zinc-900">
+				<h2 id="create-book-modal-title" class="text-base font-extrabold text-slate-900">
 					{t(lang, 'Tambah Buku Resmi Terverifikasi', 'Add Official Verified Book')}
 				</h2>
 				<button
 					type="button"
-					onclick={() => (showCreateModal = false)}
+					onclick={() => {
+						showCreateModal = false;
+						createError = null;
+					}}
 					aria-label={t(lang, 'Tutup modal', 'Close modal')}
-					class="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:bg-zinc-50"
+					class="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
 				>
 					<Icon name="x" class="h-4 w-4" />
 				</button>
 			</div>
 
+			{#if createError}
+				<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
+					<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
+					<span>{createError}</span>
+				</div>
+			{/if}
+
 			<input
 				type="text"
 				required
+				aria-label={t(lang, 'Judul buku', 'Book title')}
 				bind:value={newTitle}
 				placeholder={t(lang, 'Judul buku *', 'Book title *')}
-				class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm font-semibold focus:border-accent focus:bg-white focus:outline-none"
+				class="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold focus:border-accent focus:bg-white focus:outline-none"
 			/>
 			<div class="grid grid-cols-2 gap-2.5">
 				<input
 					type="text"
 					required
+					aria-label={t(lang, 'Penulis', 'Author')}
 					bind:value={newAuthor}
 					placeholder={t(lang, 'Penulis *', 'Author *')}
-					class="rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+					class="rounded-xl border-2 border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
 				/>
 				<input
 					type="text"
 					required
+					aria-label={t(lang, 'Penerbit', 'Publisher')}
 					bind:value={newPublisher}
 					placeholder={t(lang, 'Penerbit *', 'Publisher *')}
-					class="rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+					class="rounded-xl border-2 border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
 				/>
 				<GenreSelect
 					bind:value={newGenre}
@@ -1182,22 +1268,27 @@
 					type="number"
 					min="1"
 					required
+					aria-label={t(lang, 'Jumlah halaman', 'Page count')}
 					bind:value={newPages}
 					placeholder={t(lang, 'Jumlah halaman *', 'Page count *')}
-					class="rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+					class="rounded-xl border-2 border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
 				/>
 			</div>
 			<input
 				type="text"
+				aria-label="ISBN-13"
 				bind:value={newIsbn}
 				placeholder={t(lang, 'ISBN-13 (13 digit, opsional)', 'ISBN-13 (13 digits, optional)')}
-				class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+				class="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
 			/>
 			<div class="flex gap-2 pt-1">
 				<button
 					type="button"
-					onclick={() => (showCreateModal = false)}
-					class="rounded-xl border-2 border-zinc-200 bg-white px-4 py-2.5 text-xs font-extrabold text-zinc-600 hover:bg-zinc-50"
+					onclick={() => {
+						showCreateModal = false;
+						createError = null;
+					}}
+					class="rounded-xl border-2 border-slate-200 bg-white px-4 py-2.5 text-xs font-extrabold text-slate-600 hover:bg-slate-50"
 				>
 					{t(lang, 'Batal', 'Cancel')}
 				</button>

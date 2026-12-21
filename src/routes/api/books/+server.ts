@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { addExistingCatalogBookToShelf } from '$lib/server/catalog';
+import { toSafeError } from '$lib/server/errors';
 import {
 	changeBookShelfStatus,
 	createBookOnShelf,
@@ -9,9 +10,12 @@ import {
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
+	if (!locals.user?.userId) {
+		return json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+	}
 	try {
 		const body = await request.json();
-		if (typeof body.existingBookId === 'string' && body.existingBookId.trim() && locals.user) {
+		if (typeof body.existingBookId === 'string' && body.existingBookId.trim()) {
 			await addExistingCatalogBookToShelf(
 				body.existingBookId,
 				locals.user.userId,
@@ -19,26 +23,32 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			);
 			return json({ ok: true });
 		}
-		const book = await createBookOnShelf(body, locals.user?.userId);
+		const book = await createBookOnShelf(body, locals.user.userId);
 		return json({ ok: true, book });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to add book';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal menambahkan buku.');
+		return json({ ok: false, error: message }, { status });
 	}
 };
 
 export const PATCH: RequestHandler = async ({ request, locals }) => {
+	if (!locals.user?.userId) {
+		return json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+	}
 	try {
 		const body = await request.json();
-		const book = await changeBookShelfStatus(body, locals.user?.userId);
+		const book = await changeBookShelfStatus(body, locals.user.userId);
 		return json({ ok: true, book });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to update book status';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal memperbarui status buku.');
+		return json({ ok: false, error: message }, { status });
 	}
 };
 
 export const PUT: RequestHandler = async ({ request, locals }) => {
+	if (!locals.user?.userId) {
+		return json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+	}
 	try {
 		const body = await request.json();
 		await updateBookDetails(
@@ -50,26 +60,29 @@ export const PUT: RequestHandler = async ({ request, locals }) => {
 				currentPage: body.currentPage !== undefined ? Number(body.currentPage) : undefined,
 				genre: typeof body.genre === 'string' ? body.genre : undefined
 			},
-			locals.user?.userId
+			locals.user.userId
 		);
 		return json({ ok: true });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to update book';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal memperbarui detail buku.');
+		return json({ ok: false, error: message }, { status });
 	}
 };
 
 export const DELETE: RequestHandler = async ({ request, locals }) => {
+	if (!locals.user?.userId) {
+		return json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+	}
 	try {
 		const body = await request.json();
 		const bookId = String(body.bookId ?? '').trim();
 		if (!bookId) {
-			return json({ ok: false, error: 'bookId is required' }, { status: 400 });
+			return json({ ok: false, error: 'ID buku wajib diisi.' }, { status: 400 });
 		}
-		await removeBookFromShelf(bookId, locals.user?.userId);
+		await removeBookFromShelf(bookId, locals.user.userId);
 		return json({ ok: true });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to remove book';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal menghapus buku dari rak.');
+		return json({ ok: false, error: message }, { status });
 	}
 };

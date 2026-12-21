@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { LANG_COOKIE } from '$lib/i18n';
 import { changeUserPassword, updateAccountProfile } from '$lib/server/auth';
+import { toSafeError } from '$lib/server/errors';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, cookies, locals, url }) => {
@@ -65,7 +66,7 @@ export const POST: RequestHandler = async ({ request, cookies, locals, url }) =>
 
 		return json({ ok: true });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Gagal menyimpan pengaturan admin.';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal menyimpan pengaturan admin.');
+		return json({ ok: false, error: message }, { status });
 	}
 };

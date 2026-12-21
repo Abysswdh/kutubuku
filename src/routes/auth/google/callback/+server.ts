@@ -6,6 +6,7 @@ import type { RequestHandler } from './$types';
 interface GoogleIdClaims {
 	sub?: string;
 	email?: string;
+	email_verified?: boolean;
 	name?: string;
 }
 
@@ -35,8 +36,8 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
 		redirect(303, '/auth?error=google_failed');
 	}
 
-	if (!claims.sub || !claims.email) {
-		redirect(303, '/auth?error=google_failed');
+	if (!claims.sub || !claims.email || claims.email_verified !== true) {
+		redirect(303, '/auth?error=google_unverified');
 	}
 
 	let user;
@@ -47,10 +48,14 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
 			name: claims.name ?? ''
 		}));
 	} catch (err) {
+		const codeMsg = err instanceof Error ? err.message : '';
+		if (codeMsg === 'google_email_conflict') {
+			redirect(303, '/auth?mode=login&error=google_email_conflict');
+		}
 		console.error('[kutubuku/auth] Google user upsert failed:', err);
 		redirect(303, '/auth?error=google_failed');
 	}
 
 	createSessionCookie(cookies, user.userId, url.protocol === 'https:');
-	redirect(303, user.onboarded ? '/' : '/onboarding');
+	redirect(303, user.role === 'admin' ? '/admin' : user.onboarded ? '/' : '/onboarding');
 };

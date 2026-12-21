@@ -1,8 +1,10 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { t } from '$lib/i18n';
 import {
 	authenticateManualUser,
 	createSessionCookie,
 	isGoogleAuthConfigured,
+	MAX_PASSWORD_LENGTH,
 	registerManualUser
 } from '$lib/server/auth';
 import type { Actions, PageServerLoad } from './$types';
@@ -10,12 +12,14 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ url }) => {
 	return {
 		googleEnabled: isGoogleAuthConfigured(),
-		oauthError: url.searchParams.get('error')
+		oauthError: url.searchParams.get('error'),
+		initialMode: url.searchParams.get('mode') === 'login' ? ('login' as const) : ('register' as const)
 	};
 };
 
 export const actions: Actions = {
-	register: async ({ request, cookies, url }) => {
+	register: async ({ request, cookies, url, locals }) => {
+		const lang = locals.lang;
 		const data = await request.formData();
 		const userName = String(data.get('userName') ?? '').trim();
 		const userEmail = String(data.get('userEmail') ?? '').trim();
@@ -26,33 +30,65 @@ export const actions: Actions = {
 				mode: 'register' as const,
 				userName,
 				userEmail,
-				error: 'Username must be between 2 and 100 characters.'
+				error: t(
+					lang,
+					'Nama pengguna harus antara 2 hingga 100 karakter.',
+					'Username must be between 2 and 100 characters.'
+				)
 			});
 		}
-		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
+		if (userEmail.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
 			return fail(400, {
 				mode: 'register' as const,
 				userName,
 				userEmail,
-				error: 'Please enter a valid email address.'
+				error: t(lang, 'Masukkan alamat email yang valid.', 'Please enter a valid email address.')
 			});
 		}
-		if (password.length < 6) {
+		if (password.length < 6 || password.length > MAX_PASSWORD_LENGTH) {
 			return fail(400, {
 				mode: 'register' as const,
 				userName,
 				userEmail,
-				error: 'Password must be at least 6 characters.'
+				error: t(
+					lang,
+					`Kata sandi harus antara 6 hingga ${MAX_PASSWORD_LENGTH} karakter.`,
+					`Password must be between 6 and ${MAX_PASSWORD_LENGTH} characters.`
+				)
 			});
 		}
 
-		const result = await registerManualUser({ userName, userEmail, password });
+		let result;
+		try {
+			result = await registerManualUser({ userName, userEmail, password });
+		} catch (err) {
+			console.error('[kutubuku/auth] Register failed:', err);
+			return fail(500, {
+				mode: 'register' as const,
+				userName,
+				userEmail,
+				error: t(
+					lang,
+					'Terjadi gangguan saat membuat akun. Coba lagi sebentar.',
+					'Could not create account right now. Please try again.'
+				)
+			});
+		}
+
 		if (result.error || !result.user) {
+			const localized =
+				result.error === 'An account with this email already exists.'
+					? t(
+							lang,
+							'Email ini sudah terdaftar. Silakan masuk saja.',
+							'An account with this email already exists.'
+						)
+					: t(lang, 'Gagal membuat akun.', result.error ?? 'Could not create account.');
 			return fail(400, {
 				mode: 'register' as const,
 				userName,
 				userEmail,
-				error: result.error ?? 'Could not create account.'
+				error: localized
 			});
 		}
 
@@ -60,29 +96,59 @@ export const actions: Actions = {
 		redirect(303, '/onboarding');
 	},
 
-	login: async ({ request, cookies, url }) => {
+	login: async ({ request, cookies, url, locals }) => {
+		const lang = locals.lang;
 		const data = await request.formData();
 		const userEmail = String(data.get('userEmail') ?? '').trim();
 		const password = String(data.get('password') ?? '');
 
-		if (!userEmail || !password) {
+		if (!userEmail || !password || userEmail.length > 100 || password.length > MAX_PASSWORD_LENGTH) {
 			return fail(400, {
 				mode: 'login' as const,
 				userEmail,
-				error: 'Please enter your email and password.'
+				error: t(
+					lang,
+					'Masukkan email dan kata sandi yang valid.',
+					'Please enter your email and password.'
+				)
 			});
 		}
 
-		const result = await authenticateManualUser(userEmail, password);
+		let result;
+		try {
+			result = await authenticateManualUser(userEmail, password);
+		} catch (err) {
+			console.error('[kutubuku/auth] Login failed:', err);
+			return fail(500, {
+				mode: 'login' as const,
+				userEmail,
+				error: t(
+					lang,
+					'Gagal masuk saat ini. Coba lagi sebentar.',
+					'Could not sign in right now. Please try again.'
+				)
+			});
+		}
+
 		if (result.error || !result.user) {
+			const localized = result.error?.includes('Google Sign-In')
+				? t(
+						lang,
+						'Akun ini terdaftar lewat Google. Gunakan tombol "Lanjutkan dengan Google".',
+						'This account uses Google Sign-In. Click "Continue with Google" instead.'
+					)
+				: t(lang, 'Email atau kata sandi salah.', 'Invalid email or password.');
 			return fail(400, {
 				mode: 'login' as const,
 				userEmail,
-				error: result.error ?? 'Invalid email or password.'
+				error: localized
 			});
 		}
 
 		createSessionCookie(cookies, result.user.userId, url.protocol === 'https:');
-		redirect(303, result.user.onboarded ? '/' : '/onboarding');
+		redirect(
+			303,
+			result.user.role === 'admin' ? '/admin' : result.user.onboarded ? '/' : '/onboarding'
+		);
 	}
 };

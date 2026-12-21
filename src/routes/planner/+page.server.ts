@@ -1,3 +1,4 @@
+import { redirect } from '@sveltejs/kit';
 import {
 	fetchScheduleDays,
 	fetchUserStats,
@@ -7,17 +8,19 @@ import {
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, parent }) => {
-	const userId = locals.user?.userId;
-	const [layoutData, weekDays, weeklyPlan, scheduleDays] = await Promise.all([
+	if (!locals.user?.userId) {
+		redirect(303, '/auth?mode=login');
+	}
+	const userId = locals.user.userId;
+	const [layoutData, weekDays, scheduleDays] = await Promise.all([
 		parent(),
 		fetchWeekDays(userId),
-		fetchWeeklyPlan(userId),
 		fetchScheduleDays(userId)
 	]);
 
 	return {
 		weekDays,
-		weeklyPlan,
+		weeklyPlan: layoutData.weeklyPlan ?? (await fetchWeeklyPlan(userId)),
 		scheduleDays,
 		stats: layoutData.stats ?? (await fetchUserStats(userId)),
 		books: layoutData.books

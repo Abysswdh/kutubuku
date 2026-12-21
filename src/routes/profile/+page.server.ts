@@ -1,3 +1,4 @@
+import { redirect } from '@sveltejs/kit';
 import {
 	fetchBadges,
 	fetchReadingChallenge,
@@ -6,7 +7,10 @@ import {
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, parent }) => {
-	const userId = locals.user?.userId;
+	if (!locals.user?.userId) {
+		redirect(303, '/auth?mode=login');
+	}
+	const userId = locals.user.userId;
 	const [layoutData, challenge, badges] = await Promise.all([
 		parent(),
 		fetchReadingChallenge(userId),

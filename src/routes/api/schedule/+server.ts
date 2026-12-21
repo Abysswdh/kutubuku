@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { toSafeError } from '$lib/server/errors';
 import { createReadingSchedule, updateScheduleDayStatus } from '$lib/server/repository';
 import type { RequestHandler } from './$types';
 
@@ -24,8 +25,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 		return json({ ok: true, ...schedule });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to generate schedule';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal membuat jadwal baca.');
+		return json({ ok: false, error: message }, { status });
 	}
 };
 
@@ -37,15 +38,15 @@ export const PATCH: RequestHandler = async ({ request, locals }) => {
 	try {
 		const body = await request.json();
 		const scheduleDayId = String(body.scheduleDayId ?? '').trim();
-		const status = body.status;
-		if (!scheduleDayId || !['pending', 'completed', 'missed'].includes(status)) {
-			return json({ ok: false, error: 'Invalid scheduleDayId or status' }, { status: 400 });
+		const statusVal = body.status;
+		if (!scheduleDayId || !['pending', 'completed', 'missed'].includes(statusVal)) {
+			return json({ ok: false, error: 'Status atau ID jadwal tidak valid.' }, { status: 400 });
 		}
 
-		await updateScheduleDayStatus(scheduleDayId, status, locals.user.userId);
+		await updateScheduleDayStatus(scheduleDayId, statusVal, locals.user.userId);
 		return json({ ok: true });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to update schedule day';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal memperbarui jadwal harian.');
+		return json({ ok: false, error: message }, { status });
 	}
 };

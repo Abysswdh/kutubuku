@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { page } from '$app/state';
+	import { t, type Lang } from '$lib/i18n';
+	import Icon from '$lib/components/Icon.svelte';
+
 	interface Props {
 		value: number;
 		max?: number;
@@ -20,6 +24,8 @@
 		isCelebratory = false,
 		inverted = false
 	}: Props = $props();
+
+	let lang = $derived<Lang>(page.data.lang === 'en' ? 'en' : 'id');
 
 	let isCompleted = $derived(max > 0 && value >= max);
 
@@ -47,10 +53,10 @@
 <div
 	class="flex flex-col items-center justify-center"
 	role="progressbar"
-	aria-valuenow={value}
+	aria-valuenow={Math.min(value, max)}
 	aria-valuemin={0}
 	aria-valuemax={max}
-	aria-label={label ?? 'Daily goal progress'}
+	aria-label={label ?? t(lang, 'Progres target harian', 'Daily goal progress')}
 >
 	<div
 		class="relative flex items-center justify-center transition-transform duration-300"
@@ -90,33 +96,27 @@
 		<!-- Center Content -->
 		<div class="absolute inset-0 flex flex-col items-center justify-center text-center">
 			{#if isCompleted}
-				<!-- Subtle checkmark when goal reached -->
-				<svg
+				<Icon
+					name="check"
 					class="h-7 w-7 transition-transform duration-300 {inverted ? 'text-amber-300' : 'text-reward'}"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="3"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<polyline points="20 6 9 17 4 12" />
-				</svg>
+					strokeWidth={3}
+				/>
 				<span class="mt-0.5 text-[10px] font-black {inverted ? 'text-amber-300' : 'text-reward'}">100%</span>
 			{:else}
 				<span class="text-xl font-black tracking-tight leading-none {inverted ? 'text-white' : 'text-zinc-900'}">
 					{percentage}%
 				</span>
-				<span class="mt-0.5 text-[10px] font-medium {inverted ? 'text-teal-200/80' : 'text-zinc-400'}">done</span>
+				<span class="mt-0.5 text-[10px] font-medium {inverted ? 'text-teal-200/80' : 'text-zinc-400'}">
+					{t(lang, 'selesai', 'done')}
+				</span>
 			{/if}
 		</div>
 	</div>
 
 	{#if label}
-		<span class="mt-2 text-xs font-semibold text-zinc-800">{label}</span>
+		<span class="mt-2 text-xs font-semibold {inverted ? 'text-white' : 'text-zinc-800'}">{label}</span>
 	{/if}
 	{#if sublabel}
-		<span class="text-[11px] text-zinc-500">{sublabel}</span>
+		<span class="text-[11px] {inverted ? 'text-teal-200/80' : 'text-zinc-500'}">{sublabel}</span>
 	{/if}
 </div>

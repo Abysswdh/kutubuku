@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
+	import Icon from '$lib/components/Icon.svelte';
+	import Mascot from '$lib/components/Mascot.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -8,18 +10,41 @@
 	let lang = $derived<Lang>(page.data.lang === 'en' ? 'en' : 'id');
 	let mode = $state<'register' | 'login'>('register');
 	let submitting = $state(false);
+	let dismissedError = $state(false);
+	let initializedMode = $state(false);
 
 	$effect(() => {
 		if (form?.mode) {
 			mode = form.mode;
+			dismissedError = false;
+			initializedMode = true;
+		} else if (!initializedMode) {
+			mode = data.initialMode === 'login' ? 'login' : 'register';
+			initializedMode = true;
 		}
 	});
+
+	function switchMode(next: 'register' | 'login') {
+		if (mode === next) return;
+		mode = next;
+		dismissedError = true;
+	}
 
 	let oauthErrorMessages = $derived<Record<string, string>>({
 		google_not_configured: t(
 			lang,
-			'Masuk dengan Google belum dikonfigurasi.',
-			'Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET to .env.'
+			'Masuk dengan Google sedang tidak tersedia. Silakan gunakan email dan kata sandi.',
+			'Google Sign-In is currently unavailable. Please sign in with email and password.'
+		),
+		google_unverified: t(
+			lang,
+			'Email akun Google-mu belum terverifikasi.',
+			'Your Google account email is not verified.'
+		),
+		google_email_conflict: t(
+			lang,
+			'Email ini sudah terdaftar menggunakan kata sandi. Silakan masuk dengan email & kata sandi.',
+			'This email is registered with a password. Please sign in with email & password.'
 		),
 		google_failed: t(
 			lang,
@@ -29,29 +54,49 @@
 	});
 
 	let bannerError = $derived(
-		form?.error ??
-			(data.oauthError
-				? (oauthErrorMessages[data.oauthError] ?? t(lang, 'Autentikasi gagal.', 'Authentication failed.'))
-				: null)
+		dismissedError
+			? null
+			: (form?.error ??
+					(data.oauthError
+						? (oauthErrorMessages[data.oauthError] ??
+								t(lang, 'Autentikasi gagal.', 'Authentication failed.'))
+						: null))
 	);
 </script>
 
-<div class="space-y-6">
-	<!-- Brand Header -->
-	<div class="text-center space-y-2.5">
-		<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="mx-auto h-11 w-auto" />
-		<p class="text-sm font-semibold text-zinc-500">
-			{t(lang, 'Bangun kebiasaan baca harian dengan buku yang sudah kamu miliki.', 'Build a daily reading streak with the books you already own.')}
+<svelte:head>
+	<title>
+		{mode === 'register'
+			? t(lang, 'Daftar — Kutubuku', 'Sign Up — Kutubuku')
+			: t(lang, 'Masuk — Kutubuku', 'Sign In — Kutubuku')}
+	</title>
+</svelte:head>
+
+<div class="space-y-5">
+	<!-- Brand Header with clickable home link & Kutu -->
+	<div class="text-center space-y-2">
+		<div class="flex justify-center">
+			<Mascot mood="waving" size="sm" label={t(lang, 'Kutu menyapa', 'Kutu waving')} />
+		</div>
+		<a href="/" aria-label="Kutubuku" class="inline-block rounded-xl">
+			<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="mx-auto h-10 w-auto" />
+		</a>
+		<p class="text-xs font-semibold text-zinc-500 sm:text-sm">
+			{t(
+				lang,
+				'Bangun kebiasaan baca harian dengan buku yang sudah kamu miliki.',
+				'Build a daily reading streak with the books you already own.'
+			)}
 		</p>
 	</div>
 
 	<!-- Auth Card -->
-	<section class="rounded-2xl border-2 border-zinc-200 bg-white p-6 space-y-5">
+	<section class="rounded-3xl border border-zinc-200/90 bg-white p-6 shadow-sm space-y-5">
 		<!-- Mode Switcher -->
 		<div class="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-100 p-1 text-xs font-extrabold">
 			<button
 				type="button"
-				onclick={() => (mode = 'register')}
+				onclick={() => switchMode('register')}
 				class="rounded-lg py-2 transition {mode === 'register'
 					? 'bg-white text-zinc-900 shadow-xs'
 					: 'text-zinc-500 hover:text-zinc-700'}"
@@ -60,7 +105,7 @@
 			</button>
 			<button
 				type="button"
-				onclick={() => (mode = 'login')}
+				onclick={() => switchMode('login')}
 				class="rounded-lg py-2 transition {mode === 'login'
 					? 'bg-white text-zinc-900 shadow-xs'
 					: 'text-zinc-500 hover:text-zinc-700'}"
@@ -102,7 +147,7 @@
 					disabled
 					class="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm font-extrabold text-zinc-400"
 				>
-					<span>{t(lang, 'Lanjut dengan Google (belum aktif)', 'Continue with Google (setup pending)')}</span>
+					<span>{t(lang, 'Lanjut dengan Google (belum aktif)', 'Continue with Google (unavailable)')}</span>
 				</button>
 			{/if}
 		</div>
@@ -116,8 +161,9 @@
 		</div>
 
 		{#if bannerError}
-			<div class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
-				{bannerError}
+			<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
+				<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
+				<span>{bannerError}</span>
 			</div>
 		{/if}
 
@@ -139,6 +185,7 @@
 						required
 						minlength="2"
 						maxlength="100"
+						autocomplete="name"
 						value={form && 'userName' in form ? (form.userName ?? '') : ''}
 						placeholder={t(lang, 'mis. Putra Adiwijaya', 'e.g. Putra Adiwijaya')}
 						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
@@ -152,8 +199,10 @@
 					type="email"
 					name="userEmail"
 					required
+					maxlength="100"
+					autocomplete="email"
 					value={form?.userEmail ?? ''}
-					placeholder="kamu@contoh.com"
+					placeholder={t(lang, 'kamu@contoh.com', 'you@example.com')}
 					class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
 				/>
 			</label>
@@ -167,6 +216,8 @@
 					name="password"
 					required
 					minlength={mode === 'register' ? 6 : 1}
+					maxlength="128"
+					autocomplete={mode === 'register' ? 'new-password' : 'current-password'}
 					placeholder={mode === 'register'
 						? t(lang, 'Minimal 6 karakter', 'At least 6 characters')
 						: t(lang, 'Kata sandimu', 'Your password')}
@@ -177,18 +228,33 @@
 			<button
 				type="submit"
 				disabled={submitting}
-				class="w-full rounded-xl bg-accent px-4 py-3 text-sm font-extrabold text-white transition hover:bg-accent-hover disabled:opacity-60 active:translate-y-px"
+				class="btn-tactile flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-teal-900 bg-accent px-4 py-3 text-sm font-extrabold text-white hover:bg-accent-hover disabled:opacity-60"
 			>
 				{#if submitting}
-					{mode === 'register'
-						? t(lang, 'Membuat akun...', 'Creating account...')
-						: t(lang, 'Masuk...', 'Signing in...')}
+					<span>
+						{mode === 'register'
+							? t(lang, 'Membuat akun...', 'Creating account...')
+							: t(lang, 'Masuk...', 'Signing in...')}
+					</span>
 				{:else}
-					{mode === 'register'
-						? t(lang, 'Mulai Perjalanan Baca →', 'Start Reading Journey →')
-						: t(lang, 'Masuk', 'Sign In')}
+					<span>
+						{mode === 'register'
+							? t(lang, 'Mulai Perjalanan Baca', 'Start Reading Journey')
+							: t(lang, 'Masuk', 'Sign In')}
+					</span>
+					<Icon name="arrow-right" class="h-4 w-4" />
 				{/if}
 			</button>
 		</form>
 	</section>
+
+	<div class="text-center">
+		<a
+			href="/"
+			class="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-500 transition hover:text-accent"
+		>
+			<Icon name="arrow-left" class="h-3.5 w-3.5" />
+			<span>{t(lang, 'Kembali ke Beranda', 'Back to Home')}</span>
+		</a>
+	</div>
 </div>

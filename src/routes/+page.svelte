@@ -6,8 +6,10 @@
 	import type { BookStatus } from '$lib/types';
 	import BookCard from '$lib/components/BookCard.svelte';
 	import BookCover from '$lib/components/BookCover.svelte';
+	import ConfettiBurst from '$lib/components/ConfettiBurst.svelte';
 	import GenreSelect from '$lib/components/GenreSelect.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import Mascot from '$lib/components/Mascot.svelte';
 	import ProgressRing from '$lib/components/ProgressRing.svelte';
 
 	let { data }: PageProps = $props();
@@ -68,14 +70,14 @@
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					title: newTitle.trim(),
-					author: newAuthor.trim() || 'Unknown Author',
+					author: newAuthor.trim() || t(lang, 'Penulis tidak diketahui', 'Unknown Author'),
 					totalPages: Math.max(1, Number(newTotalPages) || 250),
 					genre: newGenre.trim() || 'General',
 					status: newStatus
 				})
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				addError = json.error ?? t(lang, 'Gagal menambahkan buku.', 'Could not add book.');
 				return;
 			}
@@ -85,6 +87,8 @@
 			newGenre = '';
 			showAddForm = false;
 			await invalidateAll();
+		} catch {
+			addError = t(lang, 'Koneksi terputus. Coba lagi sebentar.', 'Network error. Please try again.');
 		} finally {
 			isAdding = false;
 		}
@@ -98,7 +102,11 @@
 			<div class="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-teal-400/15 blur-3xl"></div>
 			<div class="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl"></div>
 
-			<div class="relative space-y-5">
+			<div class="relative space-y-4">
+				<div class="mx-auto flex justify-center drop-shadow-[0_12px_24px_rgba(0,0,0,0.22)]">
+					<Mascot mood="waving" size="xl" label={t(lang, 'Kutu menyapa', 'Kutu waving')} />
+				</div>
+
 				<div class="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-extrabold text-teal-100">
 					<Icon name="book-open" class="h-3.5 w-3.5 text-teal-300" />
 					<span>{t(lang, 'Jurnal & Jadwal Baca Harian', 'Gamified Reading Journal')}</span>
@@ -119,7 +127,7 @@
 				<div class="flex flex-wrap items-center justify-center gap-3 pt-2">
 					<a
 						href="/auth"
-						class="inline-flex items-center gap-2 rounded-2xl bg-white px-6 py-3 text-sm font-extrabold text-teal-950 shadow-sm transition hover:bg-teal-50"
+						class="btn-tactile inline-flex items-center gap-2 rounded-2xl border-teal-200 bg-white px-6 py-3 text-sm font-extrabold text-teal-950 shadow-sm hover:bg-teal-50"
 					>
 						<span>{t(lang, 'Mulai Gratis', 'Start Reading Free')}</span>
 						<Icon name="arrow-right" class="h-4 w-4" />
@@ -186,7 +194,10 @@
 				</div>
 				<div class="grid gap-3.5 sm:grid-cols-2">
 					{#each data.featuredBooks as item (item.bookId)}
-						<div class="flex items-center gap-3.5 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs transition hover:border-accent/35 hover:shadow-sm">
+						<a
+							href="/catalog"
+							class="flex items-center gap-3.5 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs transition hover:border-accent/35 hover:shadow-sm"
+						>
 							<BookCover title={item.title} author={item.author} genre={item.genre} size="sm" />
 							<div class="min-w-0 flex-1 space-y-1">
 								<div class="flex items-center justify-between gap-2">
@@ -198,7 +209,7 @@
 								<h3 class="truncate text-sm font-extrabold text-zinc-900">{item.title}</h3>
 								<p class="truncate text-xs font-semibold text-zinc-500">{item.author}</p>
 							</div>
-						</div>
+						</a>
 					{/each}
 				</div>
 			</section>
@@ -306,7 +317,7 @@
 				<button
 					type="submit"
 					disabled={isAdding || !newTitle.trim()}
-					class="w-full rounded-xl bg-accent py-2.5 text-xs font-extrabold tracking-wider text-white uppercase shadow-xs transition hover:bg-accent-hover disabled:opacity-50"
+					class="btn-tactile w-full rounded-2xl border-teal-900 bg-accent py-2.5 text-xs font-extrabold tracking-wider text-white uppercase shadow-xs hover:bg-accent-hover disabled:opacity-50"
 				>
 					{isAdding
 						? t(lang, 'Menambahkan...', 'Adding to shelf...')
@@ -315,15 +326,18 @@
 			</form>
 		{/if}
 
-		<!-- Eye-Catching Deep-Teal Daily Goal Hero Card -->
+		<!-- Eye-Catching Deep-Teal Daily Goal Hero Card with Kutu -->
 		<section
 			aria-labelledby="daily-goal-heading"
-			class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-teal-800 via-teal-900 to-emerald-950 p-6 text-white shadow-md"
+			class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-teal-800 via-teal-900 to-emerald-950 p-5 text-white shadow-md sm:p-6"
 		>
 			<div class="pointer-events-none absolute -top-16 -right-16 h-44 w-44 rounded-full bg-teal-400/15 blur-2xl"></div>
+			{#if isGoalReached}
+				<ConfettiBurst active={true} />
+			{/if}
 
-			<div class="relative flex items-center justify-between gap-4">
-				<div class="space-y-1.5">
+			<div class="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+				<div class="space-y-1.5 min-w-0 flex-1">
 					<div class="inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-wider text-teal-200 uppercase">
 						<Icon name="target" class="h-3.5 w-3.5" />
 						<h2 id="daily-goal-heading">
@@ -343,8 +357,8 @@
 					<p class="text-xs font-medium text-teal-100/85">
 						{#if isGoalReached}
 							<span class="inline-flex items-center gap-1 font-extrabold text-amber-300">
-								<Icon name="check-circle" class="h-3.5 w-3.5" />
-								{t(lang, 'Target tercapai! Bonus +20 XP didapat.', 'Goal reached! +20 bonus XP earned.')}
+								<Icon name="check-circle" class="h-3.5 w-3.5 shrink-0" />
+								<span>{t(lang, 'Target tercapai! Kutu bangga padamu.', 'Goal reached! Kutu is cheering for you.')}</span>
 							</span>
 						{:else}
 							{t(lang, `${pagesRemaining} halaman lagi untuk target hari ini.`, `${pagesRemaining} more pages to hit today's goal.`)}
@@ -352,7 +366,15 @@
 					</p>
 				</div>
 
-				<div class="shrink-0">
+				<div class="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
+					<div class="drop-shadow-[0_8px_16px_rgba(0,0,0,0.2)]">
+						<Mascot
+							mood={isGoalReached ? 'cheering' : stats.todayPagesRead > 0 ? 'excited' : 'reading'}
+							size="md"
+							class="h-[88px] w-[88px] sm:h-[112px] sm:w-[112px]"
+							label={isGoalReached ? t(lang, 'Kutu bersorak', 'Kutu cheering') : t(lang, 'Kutu membaca', 'Kutu reading')}
+						/>
+					</div>
 					<ProgressRing
 						value={stats.todayPagesRead}
 						max={dailyGoal.targetPages}
@@ -367,7 +389,7 @@
 			{#if currentlyReading}
 				<a
 					href="/books/{currentlyReading.id}"
-					class="relative mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-white px-4 py-2.5 text-xs font-extrabold tracking-wide text-teal-950 shadow-xs transition hover:bg-teal-50"
+					class="btn-tactile relative mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border-teal-200 bg-white px-4 py-2.5 text-xs font-extrabold tracking-wide text-teal-950 shadow-xs hover:bg-teal-50"
 				>
 					<Icon name="timer" class="h-4 w-4 text-accent" />
 					<span class="truncate">{t(lang, 'Catat Sesi Baca', 'Log Reading Session')} · {currentlyReading.title}</span>
@@ -407,9 +429,9 @@
 			</div>
 
 			{#if filteredBooks.length === 0}
-				<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-8 text-center space-y-3">
-					<div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-subtle text-accent">
-						<Icon name="book-open" class="h-6 w-6" />
+				<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-7 text-center space-y-2.5">
+					<div class="mx-auto flex justify-center">
+						<Mascot mood="sleepy" size="lg" label={t(lang, 'Kutu menunggu buku', 'Kutu waiting for a book')} />
 					</div>
 					<p class="text-xs font-bold text-zinc-500">
 						{books.length === 0
@@ -420,7 +442,7 @@
 						<button
 							type="button"
 							onclick={() => (showAddForm = true)}
-							class="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-accent-hover"
+							class="btn-tactile inline-flex items-center gap-1.5 rounded-xl border-teal-900 bg-accent px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-accent-hover"
 						>
 							<Icon name="plus" class="h-3.5 w-3.5" />
 							<span>{t(lang, 'Tambah Buku Pertama', 'Add Your First Book')}</span>

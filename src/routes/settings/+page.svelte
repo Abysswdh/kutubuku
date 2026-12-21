@@ -25,6 +25,8 @@
 	let copiedProfileUrl = $state(false);
 	let feedback = $state<string | null>(null);
 	let errorMsg = $state<string | null>(null);
+	let passwordFeedback = $state<string | null>(null);
+	let passwordError = $state<string | null>(null);
 
 	$effect(() => {
 		if (!initialized) {
@@ -49,12 +51,15 @@
 				body: JSON.stringify({ lang: nextLang })
 			});
 			const json = await res.json();
-			if (!json.ok) {
-				errorMsg = json.error ?? 'Gagal mengganti bahasa.';
+			if (!res.ok || !json.ok) {
+				errorMsg = json.error ?? t(lang, 'Gagal mengganti bahasa.', 'Failed to switch language.');
 				return;
 			}
+			document.documentElement.lang = nextLang;
 			await invalidateAll();
 			feedback = nextLang === 'en' ? 'Language switched to English.' : 'Bahasa diubah ke Indonesia.';
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			savingLang = false;
 		}
@@ -87,12 +92,14 @@
 				})
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				errorMsg = json.error ?? t(lang, 'Gagal menyimpan pengaturan.', 'Failed to save settings.');
 				return;
 			}
 			await invalidateAll();
 			feedback = t(lang, 'Pengaturan berhasil disimpan.', 'Settings saved.');
+		} catch {
+			errorMsg = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			savingProfile = false;
 		}
@@ -100,15 +107,15 @@
 
 	async function handleChangePassword(e: SubmitEvent) {
 		e.preventDefault();
-		feedback = null;
-		errorMsg = null;
+		passwordFeedback = null;
+		passwordError = null;
 
 		if (newPassword.length < 6) {
-			errorMsg = t(lang, 'Kata sandi baru minimal 6 karakter.', 'New password must be at least 6 characters.');
+			passwordError = t(lang, 'Kata sandi baru minimal 6 karakter.', 'New password must be at least 6 characters.');
 			return;
 		}
 		if (newPassword !== confirmPassword) {
-			errorMsg = t(lang, 'Konfirmasi kata sandi tidak cocok.', 'New passwords do not match.');
+			passwordError = t(lang, 'Konfirmasi kata sandi tidak cocok.', 'New passwords do not match.');
 			return;
 		}
 
@@ -120,14 +127,16 @@
 				body: JSON.stringify({ currentPassword, newPassword })
 			});
 			const json = await res.json();
-			if (!json.ok) {
-				errorMsg = json.error ?? t(lang, 'Gagal mengubah kata sandi.', 'Failed to change password.');
+			if (!res.ok || !json.ok) {
+				passwordError = json.error ?? t(lang, 'Gagal mengubah kata sandi.', 'Failed to change password.');
 				return;
 			}
 			currentPassword = '';
 			newPassword = '';
 			confirmPassword = '';
-			feedback = t(lang, 'Kata sandi berhasil diperbarui.', 'Password updated.');
+			passwordFeedback = t(lang, 'Kata sandi berhasil diperbarui.', 'Password updated.');
+		} catch {
+			passwordError = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			savingPassword = false;
 		}
@@ -145,12 +154,16 @@
 	}
 </script>
 
+<svelte:head>
+	<title>{t(lang, 'Pengaturan — Kutubuku', 'Settings — Kutubuku')}</title>
+</svelte:head>
+
 <div class="space-y-6">
 	<div>
 		<h1 class="text-xl font-extrabold tracking-tight text-zinc-900">
 			{t(lang, 'Pengaturan', 'Settings')}
 		</h1>
-		<p class="text-xs font-semibold text-zinc-400">
+		<p class="text-xs font-medium text-zinc-500">
 			{t(lang, 'Atur bahasa, target baca, keamanan, dan preferensi akunmu.', 'Manage language, reading targets, security, and account preferences.')}
 		</p>
 	</div>
@@ -261,8 +274,8 @@
 			<span class="block text-xs font-extrabold text-zinc-700">
 				{t(lang, 'Batas Buku Dibaca Bersamaan', 'Max Concurrent Books')}
 			</span>
-			<div class="grid grid-cols-4 gap-2">
-				{#each [1, 2, 3, 5] as count}
+			<div class="grid grid-cols-5 gap-2">
+				{#each [1, 2, 3, 4, 5] as count}
 					<button
 						type="button"
 						onclick={() => (maxConcurrentBooks = count)}
@@ -297,7 +310,7 @@
 				<input
 					type="number"
 					min="100"
-					step="100"
+					step="1"
 					required
 					bind:value={targetPages}
 					class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-sm font-bold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
@@ -308,7 +321,7 @@
 		<button
 			type="submit"
 			disabled={savingProfile}
-			class="w-full rounded-xl bg-accent py-2.5 text-xs font-extrabold tracking-wider text-white uppercase shadow-xs transition hover:bg-accent-hover disabled:opacity-50"
+			class="btn-tactile w-full rounded-2xl border-teal-900 bg-accent py-2.5 text-xs font-extrabold tracking-wider text-white uppercase shadow-xs hover:bg-accent-hover disabled:opacity-50"
 		>
 			{savingProfile
 				? t(lang, 'Menyimpan...', 'Saving...')
@@ -344,30 +357,57 @@
 			</div>
 		{:else}
 			<form onsubmit={handleChangePassword} class="space-y-3">
-				<input
-					type="password"
-					required
-					bind:value={currentPassword}
-					placeholder={t(lang, 'Kata sandi saat ini', 'Current password')}
-					class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
-				/>
+				{#if passwordFeedback}
+					<div class="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-subtle px-3.5 py-2 text-xs font-bold text-accent-text">
+						<Icon name="check-circle" class="h-4 w-4 shrink-0 text-accent" />
+						<span>{passwordFeedback}</span>
+					</div>
+				{/if}
+				{#if passwordError}
+					<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700">
+						<Icon name="alert-triangle" class="h-4 w-4 shrink-0 text-red-600" />
+						<span>{passwordError}</span>
+					</div>
+				{/if}
+
+				<label class="block space-y-1">
+					<span class="text-[11px] font-bold text-zinc-600">{t(lang, 'Kata Sandi Saat Ini', 'Current Password')}</span>
+					<input
+						type="password"
+						required
+						autocomplete="current-password"
+						bind:value={currentPassword}
+						placeholder={t(lang, 'Kata sandi saat ini', 'Current password')}
+						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+					/>
+				</label>
 				<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-					<input
-						type="password"
-						required
-						minlength="6"
-						bind:value={newPassword}
-						placeholder={t(lang, 'Kata sandi baru (min. 6 karakter)', 'New password (min. 6 chars)')}
-						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
-					/>
-					<input
-						type="password"
-						required
-						minlength="6"
-						bind:value={confirmPassword}
-						placeholder={t(lang, 'Ulangi kata sandi baru', 'Confirm new password')}
-						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
-					/>
+					<label class="block space-y-1">
+						<span class="text-[11px] font-bold text-zinc-600">{t(lang, 'Kata Sandi Baru', 'New Password')}</span>
+						<input
+							type="password"
+							required
+							minlength="6"
+							maxlength="128"
+							autocomplete="new-password"
+							bind:value={newPassword}
+							placeholder={t(lang, 'Minimal 6 karakter', 'Min. 6 characters')}
+							class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+						/>
+					</label>
+					<label class="block space-y-1">
+						<span class="text-[11px] font-bold text-zinc-600">{t(lang, 'Ulangi Kata Sandi Baru', 'Confirm New Password')}</span>
+						<input
+							type="password"
+							required
+							minlength="6"
+							maxlength="128"
+							autocomplete="new-password"
+							bind:value={confirmPassword}
+							placeholder={t(lang, 'Ulangi kata sandi baru', 'Confirm new password')}
+							class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+						/>
+					</label>
 				</div>
 				<button
 					type="submit"

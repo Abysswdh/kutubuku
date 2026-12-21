@@ -4,10 +4,11 @@
 
 	interface Props {
 		currentPath?: string;
+		currentUserId?: string;
 		lang?: Lang;
 	}
 
-	let { currentPath = '/', lang = 'id' }: Props = $props();
+	let { currentPath = '/', currentUserId, lang = 'id' }: Props = $props();
 
 	let showMore = $state(false);
 
@@ -15,6 +16,12 @@
 		currentPath;
 		showMore = false;
 	});
+
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (showMore && e.key === 'Escape') {
+			showMore = false;
+		}
+	}
 
 	let navItems = $derived<
 		{
@@ -51,7 +58,9 @@
 			icon: 'user',
 			label: t(lang, 'Profil', 'Profile'),
 			href: '/profile',
-			match: (path) => path.startsWith('/profile') || path.startsWith('/u/')
+			match: (path) =>
+				path.startsWith('/profile') ||
+				Boolean(currentUserId && path === `/u/${currentUserId}`)
 		},
 		{
 			id: 'settings',
@@ -68,6 +77,8 @@
 	let isOverflowActive = $derived(mobileOverflow.some((item) => item.match(currentPath)));
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 <!-- Reader Desktop Left Sidebar (lg) & Tablet Rail (md) -->
 <aside
 	aria-label={t(lang, 'Navigasi Utama', 'Main Sidebar Navigation')}
@@ -75,7 +86,7 @@
 >
 	<a
 		href="/"
-		class="mb-7 flex items-center justify-center rounded-xl px-2 py-1.5 focus:outline-hidden lg:justify-start lg:px-3"
+		class="mb-7 flex items-center justify-center rounded-xl px-2 py-1.5 lg:justify-start lg:px-3"
 		aria-label="Kutubuku"
 	>
 		<img src="/brand/logo-mark-teal.svg" alt="Kutubuku" class="h-8 w-8 object-contain lg:hidden" />
@@ -110,8 +121,8 @@
 		class="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] md:hidden"
 	></button>
 
-	<div
-		role="menu"
+	<nav
+		aria-label={t(lang, 'Menu Lainnya', 'More navigation')}
 		class="fixed right-3 bottom-20 z-50 w-52 rounded-2xl border border-zinc-200 bg-white p-2 shadow-xl md:hidden"
 	>
 		{#each mobileOverflow as item (item.id)}
@@ -128,13 +139,13 @@
 				<span>{item.label}</span>
 			</a>
 		{/each}
-	</div>
+	</nav>
 {/if}
 
 <!-- Mobile Bottom Bar (max 3 primary items + 4th "More / Lainnya" when >3 items) -->
 <nav
 	aria-label={t(lang, 'Navigasi Bawah', 'Mobile Bottom Navigation')}
-	class="fixed right-0 bottom-0 left-0 z-40 flex items-center justify-around border-t border-zinc-200/90 bg-white/95 px-2 py-2 backdrop-blur-xs md:hidden"
+	class="fixed right-0 bottom-0 left-0 z-40 flex items-center justify-around border-t border-zinc-200/90 bg-white/95 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-xs md:hidden"
 >
 	{#each mobilePrimary as item (item.id)}
 		{@const isActive = item.match(currentPath)}

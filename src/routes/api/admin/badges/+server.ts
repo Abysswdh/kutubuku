@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { adminCreateBadge, adminDeleteBadge } from '$lib/server/catalog';
+import { toSafeError } from '$lib/server/errors';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -17,8 +18,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		});
 		return json({ ok: true, badgeId });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to create badge';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal membuat lencana.');
+		return json({ ok: false, error: message }, { status });
 	}
 };
 
@@ -31,12 +32,12 @@ export const DELETE: RequestHandler = async ({ request, locals }) => {
 		const body = await request.json();
 		const badgeId = String(body.badgeId ?? '').trim();
 		if (!badgeId) {
-			return json({ ok: false, error: 'badgeId is required' }, { status: 400 });
+			return json({ ok: false, error: 'ID lencana wajib diisi.' }, { status: 400 });
 		}
 		await adminDeleteBadge(badgeId);
 		return json({ ok: true });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Failed to delete badge';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal menghapus lencana.');
+		return json({ ok: false, error: message }, { status });
 	}
 };

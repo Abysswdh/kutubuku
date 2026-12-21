@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { LANG_COOKIE } from '$lib/i18n';
-import { changeUserPassword, completeUserOnboarding } from '$lib/server/auth';
+import { changeUserPassword, updateReaderSettings } from '$lib/server/auth';
+import { toSafeError } from '$lib/server/errors';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, cookies, locals, url }) => {
@@ -43,43 +44,58 @@ export const POST: RequestHandler = async ({ request, cookies, locals, url }) =>
 			body.targetPages !== undefined;
 
 		if (hasProfilePayload) {
-			const userName = String(body.userName ?? locals.user.userName).trim();
-			const timezone = String(body.timezone ?? locals.user.timezone).trim() || 'Asia/Jakarta';
-			const maxConcurrentBooks = Number(
-				body.maxConcurrentBooks ?? locals.user.maxConcurrentBooks
-			);
-			const targetBooks = Number(body.targetBooks ?? 12);
-			const targetPages = Number(body.targetPages ?? 3600);
+			const nextUserName =
+				body.userName !== undefined ? String(body.userName).trim() : undefined;
+			const nextTimezone =
+				body.timezone !== undefined ? String(body.timezone).trim() : undefined;
+			const nextMaxConcurrent =
+				body.maxConcurrentBooks !== undefined ? Number(body.maxConcurrentBooks) : undefined;
+			const nextTargetBooks =
+				body.targetBooks !== undefined ? Number(body.targetBooks) : undefined;
+			const nextTargetPages =
+				body.targetPages !== undefined ? Number(body.targetPages) : undefined;
 
-			if (userName.length < 2 || userName.length > 100) {
+			if (nextUserName !== undefined && (nextUserName.length < 2 || nextUserName.length > 100)) {
 				return json(
 					{ ok: false, error: 'Nama tampilan harus antara 2–100 karakter.' },
 					{ status: 400 }
 				);
 			}
-			if (!Number.isFinite(targetBooks) || targetBooks < 1) {
+			if (
+				nextMaxConcurrent !== undefined &&
+				(!Number.isFinite(nextMaxConcurrent) || nextMaxConcurrent < 1 || nextMaxConcurrent > 10)
+			) {
+				return json(
+					{ ok: false, error: 'Batas buku bersamaan harus antara 1 hingga 10.' },
+					{ status: 400 }
+				);
+			}
+			if (nextTargetBooks !== undefined && (!Number.isFinite(nextTargetBooks) || nextTargetBooks < 1)) {
 				return json({ ok: false, error: 'Target buku tahunan minimal 1.' }, { status: 400 });
 			}
-			if (!Number.isFinite(targetPages) || targetPages < 100) {
+			if (
+				nextTargetPages !== undefined &&
+				(!Number.isFinite(nextTargetPages) || nextTargetPages < 100)
+			) {
 				return json(
 					{ ok: false, error: 'Target halaman tahunan minimal 100.' },
 					{ status: 400 }
 				);
 			}
 
-			await completeUserOnboarding({
+			await updateReaderSettings({
 				userId: locals.user.userId,
-				userName,
-				timezone,
-				maxConcurrentBooks,
-				targetBooks,
-				targetPages
+				userName: nextUserName,
+				timezone: nextTimezone,
+				maxConcurrentBooks: nextMaxConcurrent,
+				targetBooks: nextTargetBooks,
+				targetPages: nextTargetPages
 			});
 		}
 
 		return json({ ok: true });
 	} catch (err) {
-		const message = err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.';
-		return json({ ok: false, error: message }, { status: 400 });
+		const { message, status } = toSafeError(err, 'Gagal menyimpan pengaturan.');
+		return json({ ok: false, error: message }, { status });
 	}
 };

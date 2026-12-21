@@ -1,9 +1,13 @@
 import { json } from '@sveltejs/kit';
-import { fetchAdminDashboard } from '$lib/server/catalog';
+import { fetchAdminExportBooks, fetchAdminExportUsers } from '$lib/server/catalog';
 import type { RequestHandler } from './$types';
 
 function escapeCsv(value: string | number | null | undefined): string {
-	const str = value == null ? '' : String(value);
+	let str = value == null ? '' : String(value);
+	// Neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+	if (/^[=+\-@\t\r]/.test(str)) {
+		str = `'${str}`;
+	}
 	if (/[",\r\n]/.test(str)) {
 		return `"${str.replace(/"/g, '""')}"`;
 	}
@@ -16,9 +20,9 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	}
 
 	const type = url.searchParams.get('type') === 'users' ? 'users' : 'books';
-	const dashboard = await fetchAdminDashboard();
 
 	if (type === 'users') {
+		const users = await fetchAdminExportUsers();
 		const header = [
 			'userId',
 			'userName',
@@ -29,7 +33,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			'booksCount',
 			'streakDays'
 		].join(',');
-		const lines = dashboard.users.map((u) =>
+		const lines = users.map((u) =>
 			[
 				u.userId,
 				u.userName,
@@ -52,6 +56,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		});
 	}
 
+	const books = await fetchAdminExportBooks();
 	const header = [
 		'bookId',
 		'title',
@@ -63,7 +68,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		'verificationStatus',
 		'shelfCount'
 	].join(',');
-	const lines = dashboard.books.map((b) =>
+	const lines = books.map((b) =>
 		[
 			b.bookId,
 			b.title,

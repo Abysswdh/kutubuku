@@ -3,8 +3,10 @@
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
 	import BookCover from '$lib/components/BookCover.svelte';
+	import ConfettiBurst from '$lib/components/ConfettiBurst.svelte';
 	import GenreSelect from '$lib/components/GenreSelect.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import Mascot from '$lib/components/Mascot.svelte';
 	import ProgressBar from '$lib/components/ProgressBar.svelte';
 	import ReadingTimer from '$lib/components/ReadingTimer.svelte';
 	import type { BookStatus, DropReason } from '$lib/types';
@@ -23,6 +25,17 @@
 	let durationMinutes = $state<number | ''>(20);
 	let notes = $state('');
 	let isSubmitting = $state(false);
+	let sessionError = $state<string | null>(null);
+
+	let remainingPages = $derived(Math.max(0, book.totalPages - book.currentPage));
+
+	let statusLabels = $derived<Record<BookStatus, string>>({
+		reading: t(lang, 'Sedang Dibaca', 'Reading'),
+		want_to_read: t(lang, 'Rencana Baca', 'Planned'),
+		paused: t(lang, 'Dijeda', 'Paused'),
+		completed: t(lang, 'Selesai', 'Finished'),
+		dropped: t(lang, 'Berhenti', 'Dropped')
+	});
 
 	let selectedStatus = $state<BookStatus>('reading');
 	let selectedDropReason = $state<DropReason>('too_many_books');
@@ -44,6 +57,9 @@
 		selectedStatus = book.status;
 		if (book.dropReason) {
 			selectedDropReason = book.dropReason;
+		}
+		if (remainingPages > 0 && pagesRead > remainingPages) {
+			pagesRead = remainingPages;
 		}
 		if (!showEditForm) {
 			editTitle = book.title;
@@ -95,7 +111,8 @@
 	}
 
 	function incrementPages(delta: number) {
-		pagesRead = Math.max(1, pagesRead + delta);
+		const maxAllowed = Math.max(1, remainingPages);
+		pagesRead = Math.min(maxAllowed, Math.max(1, pagesRead + delta));
 	}
 
 	async function handleSaveEdit(e: SubmitEvent) {
@@ -116,12 +133,14 @@
 				})
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				editError = json.error ?? t(lang, 'Gagal memperbarui buku.', 'Failed to update book.');
 				return;
 			}
 			showEditForm = false;
 			await invalidateAll();
+		} catch {
+			editError = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			isSavingEdit = false;
 		}
@@ -129,6 +148,7 @@
 
 	async function handleDeleteBook() {
 		isDeleting = true;
+		editError = null;
 		try {
 			const res = await fetch('/api/books', {
 				method: 'DELETE',
@@ -136,9 +156,21 @@
 				body: JSON.stringify({ bookId: book.id })
 			});
 			const json = await res.json();
-			if (json.ok) {
-				await goto('/', { invalidateAll: true });
+			if (!res.ok || !json.ok) {
+				statusFeedback = {
+					ok: false,
+					text: json.error ?? t(lang, 'Gagal menghapus buku.', 'Could not remove book.')
+				};
+				confirmDelete = false;
+				return;
 			}
+			await goto('/', { invalidateAll: true });
+		} catch {
+			statusFeedback = {
+				ok: false,
+				text: t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.')
+			};
+			confirmDelete = false;
 		} finally {
 			isDeleting = false;
 		}
@@ -160,15 +192,24 @@
 				})
 			});
 			const json = await res.json();
-			if (!json.ok) {
+			if (!res.ok || !json.ok) {
 				statusFeedback = { ok: false, text: json.error ?? t(lang, 'Gagal memperbarui status.', 'Update failed.') };
 			} else {
 				await invalidateAll();
 				statusFeedback = {
 					ok: true,
-					text: t(lang, 'Status rak diperbarui.', `Updated shelf status to "${selectedStatus.toUpperCase()}"`)
+					text: t(
+						lang,
+						`Status rak diperbarui ke "${statusLabels[selectedStatus]}".`,
+						`Updated shelf status to "${statusLabels[selectedStatus]}".`
+					)
 				};
 			}
+		} catch {
+			statusFeedback = {
+				ok: false,
+				text: t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.')
+			};
 		} finally {
 			isUpdatingStatus = false;
 		}
@@ -176,9 +217,10 @@
 
 	async function handleSaveSession(e: SubmitEvent) {
 		e.preventDefault();
-		if (pagesRead < 1) return;
+		if (pagesRead < 1 || remainingPages <= 0) return;
 
 		isSubmitting = true;
+		sessionError = null;
 
 		try {
 			const totalMins = computedTotalMinutes;
@@ -193,7 +235,10 @@
 				})
 			});
 			const json = await res.json();
-			if (!json.ok) return;
+			if (!res.ok || !json.ok) {
+				sessionError = json.error ?? t(lang, 'Gagal mencatat sesi baca.', 'Failed to log reading session.');
+				return;
+			}
 
 			const result = json.result;
 			await invalidateAll();
@@ -211,18 +256,24 @@
 			messageTimer = setTimeout(() => {
 				xpMessage = null;
 			}, 4500);
+		} catch {
+			sessionError = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
 			isSubmitting = false;
 		}
 	}
 </script>
 
+<svelte:head>
+	<title>{book.title} — Kutubuku</title>
+</svelte:head>
+
 <div class="space-y-6 pb-12">
 	<!-- Top Navigation / Back & Edit -->
 	<div class="flex items-center justify-between">
 		<a
 			href="/"
-			class="flex min-h-[40px] items-center gap-1.5 rounded-xl px-1 text-xs font-extrabold text-zinc-600 transition-colors hover:text-zinc-900 focus:outline-hidden"
+			class="flex min-h-[40px] items-center gap-1.5 rounded-xl px-1 text-xs font-extrabold text-zinc-600 transition-colors hover:text-zinc-900"
 			aria-label={t(lang, 'Kembali ke Jurnal', 'Back to dashboard')}
 		>
 			<Icon name="arrow-left" class="h-4 w-4" />
@@ -382,7 +433,11 @@
 					<ProgressBar
 						value={book.currentPage}
 						max={book.totalPages}
-						sublabel="{t(lang, `Halaman ${book.currentPage} dari ${book.totalPages}`, `Page ${book.currentPage} of ${book.totalPages}`)} ({progressPercent}%)"
+						sublabel={t(
+							lang,
+							`Halaman ${book.currentPage} dari ${book.totalPages}`,
+							`Page ${book.currentPage} of ${book.totalPages}`
+						)}
 						showPercentage={true}
 						heightClass="h-2.5"
 					/>
@@ -439,27 +494,33 @@
 		</form>
 	</header>
 
-	<!-- Reward XP Notification Toast -->
+	<!-- Reward XP Notification Toast with Kutu & Confetti -->
 	{#if xpMessage}
 		<div
-			in:fly={{ y: -8, duration: 250 }}
+			in:fly={{ y: -10, duration: 280 }}
 			out:fade={{ duration: 150 }}
 			role="status"
 			aria-live="polite"
-			class="flex items-center justify-between rounded-2xl border border-reward-muted bg-reward-subtle px-4 py-3 text-reward shadow-xs"
+			class="relative flex items-center justify-between rounded-2xl border-2 border-reward-muted bg-reward-subtle px-4 py-3 text-reward shadow-sm"
 		>
-			<div class="flex items-center gap-3">
-				<div class="flex h-8 w-8 items-center justify-center rounded-xl bg-reward text-white shadow-2xs">
-					<Icon name="check" class="h-4 w-4" strokeWidth={2.6} />
-				</div>
+			<div class="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+				<ConfettiBurst active={true} />
+			</div>
+			<div class="relative flex items-center gap-3">
+				<Mascot
+					mood="cheering"
+					size="sm"
+					class="h-[74px] w-[74px]"
+					label={t(lang, 'Kutu merayakan XP', 'Kutu celebrating XP')}
+				/>
 				<div>
-					<p class="text-xs font-black text-reward-text">
+					<p class="text-sm font-black text-reward-text">
 						+{xpMessage.xp} XP {t(lang, 'Didapat!', 'Earned!')}
 					</p>
-					<p class="text-[11px] text-zinc-600">
+					<p class="text-xs font-semibold text-zinc-600">
 						{t(lang, `Tercatat ${xpMessage.pages} halaman · Streak ${xpMessage.streak} hari`, `Logged ${xpMessage.pages} pages · Streak at ${xpMessage.streak} days`)}
 						{#if xpMessage.isGoalMet}
-							<span class="font-bold text-reward-text">· {t(lang, 'Target harian tercapai!', 'Daily goal completed!')}</span>
+							<span class="font-extrabold text-reward-text">· {t(lang, 'Target harian tercapai!', 'Daily goal completed!')}</span>
 						{/if}
 					</p>
 				</div>
@@ -468,7 +529,7 @@
 			<button
 				type="button"
 				onclick={() => (xpMessage = null)}
-				class="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-reward-text hover:opacity-70"
+				class="relative flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-reward-text hover:opacity-70"
 				aria-label={t(lang, 'Tutup notifikasi', 'Dismiss notification')}
 			>
 				<Icon name="x" class="h-4 w-4" />
@@ -498,7 +559,35 @@
 			</div>
 		</div>
 
+		{#if remainingPages <= 0}
+			<div class="flex flex-col items-center gap-3 rounded-2xl border border-teal-200 bg-teal-50/70 p-6 text-center">
+				<Mascot
+					mood="cheering"
+					size="md"
+					label={t(lang, 'Kutu merayakan buku tuntas', 'Kutu celebrating finished book')}
+				/>
+				<div class="space-y-1">
+					<h3 class="text-sm font-black text-teal-950">
+						{t(lang, 'Buku ini sudah tuntas dibaca!', 'You finished this book!')}
+					</h3>
+					<p class="text-xs font-medium text-teal-800/80">
+						{t(
+							lang,
+							'Semua halaman sudah tercatat. Jika ingin membaca ulang atau menyesuaikan halaman, gunakan tombol Edit di atas.',
+							'Every page has been logged. Use Edit above if you want to adjust your page progress.'
+						)}
+					</p>
+				</div>
+			</div>
+		{:else}
 		<form onsubmit={handleSaveSession} class="space-y-5">
+			{#if sessionError}
+				<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
+					<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
+					<span>{sessionError}</span>
+				</div>
+			{/if}
+
 			<div>
 				<label for="pages-read" class="block text-xs font-extrabold text-zinc-700">
 					{t(lang, 'Halaman Dibaca', 'Pages Read')}
@@ -520,7 +609,7 @@
 							id="pages-read"
 							type="number"
 							min="1"
-							max={book.totalPages - book.currentPage || 500}
+							max={remainingPages}
 							bind:value={pagesRead}
 							required
 							class="h-11 w-full rounded-xl border-2 border-zinc-200 bg-white px-3 text-center text-lg font-extrabold text-zinc-900 focus:border-accent focus:outline-hidden"
@@ -529,8 +618,9 @@
 
 					<button
 						type="button"
+						disabled={pagesRead >= remainingPages}
 						onclick={() => incrementPages(1)}
-						class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border-2 border-zinc-200 bg-zinc-50 text-base font-bold text-zinc-700 transition-colors hover:bg-zinc-100"
+						class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border-2 border-zinc-200 bg-zinc-50 text-base font-bold text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-40"
 						aria-label={t(lang, 'Tambah 1 halaman', 'Increase pages read by 1')}
 					>
 						+
@@ -647,7 +737,7 @@
 			<button
 				type="submit"
 				disabled={isSubmitting}
-				class="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 py-3 text-sm font-extrabold text-white shadow-xs transition-colors hover:bg-accent-hover active:translate-y-px disabled:opacity-50"
+				class="btn-tactile flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-teal-900 bg-accent px-5 py-3 text-sm font-extrabold text-white shadow-xs hover:bg-accent-hover disabled:opacity-50"
 			>
 				{#if isSubmitting}
 					<span class="text-xs">{t(lang, 'Menyimpan sesi...', 'Saving session...')}</span>
@@ -657,6 +747,7 @@
 				{/if}
 			</button>
 		</form>
+		{/if}
 	</section>
 
 	<!-- Reading Prediction -->

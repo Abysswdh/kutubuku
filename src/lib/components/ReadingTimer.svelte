@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { t, type Lang } from '$lib/i18n';
+	import ConfettiBurst from '$lib/components/ConfettiBurst.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import Mascot from '$lib/components/Mascot.svelte';
 
 	interface Props {
 		bookId: string;
@@ -26,6 +28,8 @@
 		const key = storageKey;
 		if (typeof window === 'undefined' || loadedKey === key) return;
 		loadedKey = key;
+		appliedNotice = null;
+		targetMinutes = 25;
 		try {
 			const raw = localStorage.getItem(key);
 			if (raw) {
@@ -129,30 +133,49 @@
 
 <section
 	aria-labelledby="timer-heading"
-	class="overflow-hidden rounded-3xl border border-teal-900/10 bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 p-5 text-white shadow-md"
+	class="relative overflow-hidden rounded-3xl border border-teal-900/10 bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 p-5 text-white shadow-md"
 >
-	<div class="flex items-center justify-between gap-2">
-		<div class="flex items-center gap-2">
-			<span class="flex h-8 w-8 items-center justify-center rounded-xl bg-teal-500/20 text-teal-300">
-				<Icon name="timer" class="h-4 w-4" />
-			</span>
-			<div>
+	{#if isTargetReached}
+		<ConfettiBurst active={true} />
+	{/if}
+
+	<div class="relative flex flex-wrap items-center justify-between gap-2.5">
+		<div class="flex min-w-0 flex-1 items-center gap-3">
+			<div class="shrink-0 drop-shadow-[0_6px_14px_rgba(0,0,0,0.22)]">
+				<Mascot
+					mood={isTargetReached ? 'cheering' : isRunning ? 'focus' : accumulatedMs > 0 ? 'thinking' : 'reading'}
+					size="md"
+					class="h-[76px] w-[76px] sm:h-[104px] sm:w-[104px]"
+					label={isTargetReached
+						? t(lang, 'Kutu merayakan target tercapai', 'Kutu celebrating target reached')
+						: isRunning
+							? t(lang, 'Kutu fokus membaca', 'Kutu focusing')
+							: accumulatedMs > 0
+								? t(lang, 'Kutu menunggu lanjut membaca', 'Kutu waiting to resume')
+								: t(lang, 'Kutu siap membaca', 'Kutu ready to read')}
+				/>
+			</div>
+			<div class="min-w-0">
 				<h2 id="timer-heading" class="text-sm font-extrabold tracking-tight text-white">
 					{t(lang, 'Stopwatch Baca', 'Reading Stopwatch')}
 				</h2>
-				<p class="text-[11px] font-medium text-teal-200/70">
-					{t(lang, 'Ukur sesi bacamu dan isi durasi otomatis', 'Time your session and auto-fill duration')}
+				<p class="text-[11px] font-medium text-teal-200/75">
+					{isTargetReached
+						? t(lang, 'Target durasi tercapai! Keren!', 'Target duration reached! Nice work!')
+						: isRunning
+							? t(lang, 'Kutu ikut menemani sesi bacamu...', 'Kutu is reading along with you...')
+							: t(lang, 'Ukur sesi bacamu dan isi durasi otomatis', 'Time your session and auto-fill duration')}
 				</p>
 			</div>
 		</div>
 
 		{#if isTargetReached}
-			<span class="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1 text-[10px] font-extrabold text-amber-300 uppercase">
+			<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1 text-[10px] font-extrabold text-amber-300 uppercase">
 				<Icon name="check-circle" class="h-3.5 w-3.5" />
 				{t(lang, 'Target Tercapai', 'Target Met')}
 			</span>
 		{:else if isRunning}
-			<span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-2.5 py-1 text-[10px] font-extrabold text-emerald-300 uppercase">
+			<span class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-400/15 px-2.5 py-1 text-[10px] font-extrabold text-emerald-300 uppercase">
 				<span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
 				{t(lang, 'Berjalan', 'Running')}
 			</span>
@@ -221,7 +244,7 @@
 			<button
 				type="button"
 				onclick={pauseTimer}
-				class="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
+				class="btn-tactile inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border-amber-600 bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
 			>
 				<Icon name="pause" class="h-4 w-4" filled />
 				{t(lang, 'Jeda', 'Pause')}
@@ -230,10 +253,12 @@
 			<button
 				type="button"
 				onclick={startTimer}
-				class="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-teal-300"
+				class="btn-tactile inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border-teal-700 bg-teal-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-teal-300"
 			>
 				<Icon name="play" class="h-4 w-4" filled />
-				{elapsedSeconds > 0 ? t(lang, 'Lanjutkan', 'Resume') : t(lang, 'Mulai Timer', 'Start Timer')}
+				{elapsedSeconds > 0
+					? t(lang, 'Lanjutkan', 'Resume')
+					: t(lang, 'Mulai Stopwatch', 'Start Stopwatch')}
 			</button>
 		{/if}
 

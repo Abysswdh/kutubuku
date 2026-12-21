@@ -1,8 +1,9 @@
 <script lang="ts">
 	import './layout.css';
 	import type { LayoutProps } from './$types';
+	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { t, type Lang } from '$lib/i18n';
+	import { LANG_COOKIE, t, type Lang } from '$lib/i18n';
 	import AdminNav from '$lib/components/AdminNav.svelte';
 	import BottomNav from '$lib/components/BottomNav.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -17,6 +18,14 @@
 	);
 	let isGuestView = $derived(!data.user);
 	let isAdminUser = $derived(data.user?.role === 'admin');
+	let isCatalogActive = $derived(page.url.pathname.startsWith('/catalog'));
+
+	async function toggleGuestLang() {
+		const next: Lang = lang === 'id' ? 'en' : 'id';
+		document.cookie = `${LANG_COOKIE}=${next}; path=/; max-age=31536000; samesite=lax`;
+		document.documentElement.lang = next;
+		await invalidateAll();
+	}
 </script>
 
 <svelte:head>
@@ -47,20 +56,33 @@
 	{:else if isGuestView}
 		<!-- Public Guest Top Bar -->
 		<header class="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/90 backdrop-blur-sm">
-			<div class="mx-auto flex max-w-4xl items-center justify-between px-4 py-3">
-				<a href="/" aria-label="Kutubuku" class="flex items-center">
-					<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="h-8 w-auto" />
+			<div class="mx-auto flex max-w-4xl items-center justify-between gap-2 px-4 py-3">
+				<a href="/" aria-label="Kutubuku" class="flex shrink-0 items-center">
+					<img src="/brand/logo-mark-teal.svg" alt="Kutubuku" class="h-8 w-8 sm:hidden" />
+					<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="hidden h-8 w-auto sm:block" />
 				</a>
-				<div class="flex items-center gap-2 text-xs font-extrabold">
+				<div class="flex items-center gap-1.5 text-xs font-extrabold sm:gap-2">
+					<button
+						type="button"
+						onclick={toggleGuestLang}
+						aria-label={t(lang, 'Ganti bahasa ke Inggris', 'Switch language to Indonesian')}
+						class="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-[11px] font-extrabold text-zinc-600 transition hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900"
+					>
+						<Icon name="globe" class="h-3.5 w-3.5 text-accent" />
+						<span>{lang.toUpperCase()}</span>
+					</button>
 					<a
 						href="/catalog"
-						class="rounded-xl px-3.5 py-2 text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900"
+						aria-current={isCatalogActive ? 'page' : undefined}
+						class="rounded-xl px-3 py-2 transition sm:px-3.5 {isCatalogActive
+							? 'bg-accent-subtle text-accent'
+							: 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'}"
 					>
 						{t(lang, 'Katalog', 'Catalog')}
 					</a>
 					<a
-						href="/auth"
-						class="rounded-xl bg-accent px-4 py-2 text-white shadow-xs transition hover:bg-accent-hover"
+						href="/auth?mode=login"
+						class="rounded-xl bg-accent px-3.5 py-2 text-white shadow-xs transition hover:bg-accent-hover sm:px-4"
 					>
 						{t(lang, 'Masuk', 'Sign In')}
 					</a>
@@ -112,41 +134,42 @@
 		</div>
 	{:else}
 		<!-- Reader App Shell -->
-		<BottomNav currentPath={page.url.pathname} {lang} />
+		<BottomNav currentPath={page.url.pathname} currentUserId={data.user?.userId} {lang} />
 
 		<div class="md:pl-20 lg:pl-60">
 			{#if stats && dailyGoal}
 				<header class="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/90 backdrop-blur-sm">
-					<div class="mx-auto flex max-w-xl items-center justify-between gap-3 px-4 py-2.5 text-xs font-extrabold">
-						<a href="/" aria-label="Kutubuku" class="flex items-center md:hidden">
-							<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="h-7 w-auto" />
+					<div class="mx-auto flex max-w-xl items-center justify-between gap-2 px-3 py-2.5 text-[11px] font-extrabold sm:gap-3 sm:px-4 sm:text-xs">
+						<a href="/" aria-label="Kutubuku" class="flex shrink-0 items-center md:hidden">
+							<img src="/brand/logo-mark-teal.svg" alt="Kutubuku" class="h-7 w-7 sm:hidden" />
+							<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="hidden h-7 w-auto sm:block" />
 						</a>
 
-						<div class="flex flex-1 items-center justify-end gap-2 sm:gap-3 md:justify-between">
+						<div class="flex flex-1 items-center justify-end gap-1.5 sm:gap-2.5 md:justify-between">
 							<!-- Streak Pill -->
 							<div
-								class="inline-flex items-center gap-1.5 rounded-full border border-reward-muted/80 bg-reward-subtle px-2.5 py-1 text-reward-text"
+								class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-reward-muted/80 bg-reward-subtle px-2 py-1 text-reward-text sm:gap-1.5 sm:px-2.5"
 								title={t(lang, 'Streak baca saat ini', 'Current reading streak')}
 							>
-								<Icon name="flame" class="h-3.5 w-3.5 text-reward animate-flame" filled />
+								<Icon name="flame" class="h-3.5 w-3.5 shrink-0 text-reward animate-flame" filled />
 								<span>{stats.streakDays}</span>
 							</div>
 
 							<!-- XP Pill -->
 							<div
-								class="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent-subtle px-2.5 py-1 text-accent-text"
+								class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-accent/20 bg-accent-subtle px-2 py-1 text-accent-text sm:gap-1.5 sm:px-2.5"
 								title={t(lang, 'Total XP terkumpul', 'Total XP earned')}
 							>
-								<Icon name="zap" class="h-3.5 w-3.5 text-accent" filled />
+								<Icon name="zap" class="h-3.5 w-3.5 shrink-0 text-accent" filled />
 								<span>{stats.totalXp} XP</span>
 							</div>
 
 							<!-- Daily Pages Pill -->
 							<div
-								class="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-zinc-700"
+								class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-2 py-1 text-zinc-700 sm:gap-1.5 sm:px-2.5"
 								title={t(lang, 'Target halaman hari ini', "Today's reading goal")}
 							>
-								<Icon name="book-open" class="h-3.5 w-3.5 text-zinc-500" />
+								<Icon name="book-open" class="h-3.5 w-3.5 shrink-0 text-zinc-500" />
 								<span>{stats.todayPagesRead}/{dailyGoal.targetPages} {t(lang, 'hlm', 'p')}</span>
 							</div>
 						</div>
