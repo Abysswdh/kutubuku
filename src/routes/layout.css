@@ -289,6 +289,23 @@
 	animation: confetti-burst 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 
+@keyframes kb-indeterminate {
+	0% {
+		transform: translateX(-100%) scaleX(0.35);
+	}
+	50% {
+		transform: translateX(35%) scaleX(0.65);
+	}
+	100% {
+		transform: translateX(180%) scaleX(0.4);
+	}
+}
+
+.kb-progress-indeterminate {
+	animation: kb-indeterminate 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+	transform-origin: left center;
+}
+
 /* Strictly respect prefers-reduced-motion for e-ink and accessibility */
 @media (prefers-reduced-motion: reduce) {
 	*,
@@ -319,7 +336,8 @@
 	.kutu-z1,
 	.kutu-z2,
 	.kutu-confetti,
-	.confetti-piece {
+	.confetti-piece,
+	.kb-progress-indeterminate {
 		animation: none !important;
 	}
 }

@@ -1,28 +1,70 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
+	import { generateScheduleAdvice, getStoredGeminiKey } from '$lib/ai/gemini';
 	import type { PageProps } from './$types';
+	import BookCover from '$lib/components/BookCover.svelte';
 	import GenreSelect from '$lib/components/GenreSelect.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Mascot from '$lib/components/Mascot.svelte';
-	import StreakWeek from '$lib/components/StreakWeek.svelte';
+	import ReadingCalendar from '$lib/components/ReadingCalendar.svelte';
 
 	let { data }: PageProps = $props();
 
 	let lang = $derived<Lang>(page.data.lang === 'en' ? 'en' : 'id');
 	let genres = $derived<string[]>(page.data.genres ?? []);
-	let weekDays = $derived(data.weekDays);
+	let activeSchedules = $derived(data.activeSchedules ?? []);
 	let weeklyPlan = $derived(data.weeklyPlan);
 	let scheduleDays = $derived(data.scheduleDays);
+	let calendarSessions = $derived(data.calendarSessions ?? []);
+	let todayIso = $derived(data.todayIso);
 	let stats = $derived(data.stats);
 	let activeReadingCount = $derived(
 		data.books.filter((b) => b.status === 'reading').length
 	);
 	let maxConcurrent = $derived(stats.maxConcurrentBooks ?? 3);
-	let shelfQueue = $derived(
-		data.books.filter((b) => b.status !== 'completed')
+	let schedulableBooks = $derived(
+		data.books.filter((b) => b.status === 'reading' || b.status === 'want_to_read' || b.status === 'paused')
 	);
+	let plannedQueue = $derived(
+		data.books.filter((b) => b.status === 'want_to_read' || b.status === 'paused')
+	);
+	let totalWeeklyPages = $derived(
+		activeSchedules.reduce((sum, s) => sum + (s.projectedWeeklyPages || 0), 0)
+	);
+
+	let selectedDate = $state('');
+	let selectedDateInitialized = $state(false);
+	let bookMap = $derived(new Map(data.books.map((b) => [b.id, b])));
+
+	$effect(() => {
+		if (!selectedDateInitialized && todayIso) {
+			selectedDate = todayIso;
+			selectedDateInitialized = true;
+		}
+	});
+
+	let selectedDayTasks = $derived(
+		scheduleDays.filter((d) => d.scheduledDate === selectedDate)
+	);
+	let selectedDaySessions = $derived(
+		calendarSessions.filter((s) => s.loggedAt === selectedDate)
+	);
+
+	let selectedDateHeading = $derived.by(() => {
+		if (!selectedDate) return '';
+		const d = new Date(`${selectedDate}T00:00:00Z`);
+		if (Number.isNaN(d.getTime())) return selectedDate;
+		return d.toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', {
+			weekday: 'long',
+			day: 'numeric',
+			month: 'long',
+			year: 'numeric',
+			timeZone: 'UTC'
+		});
+	});
 
 	let showScheduleGenerator = $state(false);
 	let selectedBookId = $state('');
@@ -44,6 +86,43 @@
 	let newStatus = $state<'reading' | 'want_to_read'>('want_to_read');
 	let isAddingBook = $state(false);
 
+	// Optional Client-side Kutu AI Schedule Coach (Gemini BYOK from localStorage)
+	let geminiApiKey = $state('');
+	let loadingAiAdvice = $state(false);
+	let aiAdvice = $state<{ summary: string; tips: string[] } | null>(null);
+	let aiAdviceError = $state<string | null>(null);
+
+	onMount(() => {
+		geminiApiKey = getStoredGeminiKey();
+	});
+
+	async function handleAskAiCoach() {
+		if (!geminiApiKey || activeSchedules.length === 0 || loadingAiAdvice) return;
+		loadingAiAdvice = true;
+		aiAdviceError = null;
+		try {
+			const res = await generateScheduleAdvice({
+				apiKey: geminiApiKey,
+				books: activeSchedules.map((s) => ({
+					title: s.recommendedBookTitle,
+					remainingPages: s.remainingPages ?? 0,
+					targetPagesPerDay: s.targetPagesPerDay,
+					daysPerWeek: s.activeDaysOfWeek?.length ?? 7,
+					targetFinishDate: s.targetFinishDate,
+					predictedFinishDate: s.predictedFinishDate
+				})),
+				lang
+			});
+			if (!res.ok) {
+				aiAdviceError = res.error ?? t(lang, 'Gagal meminta saran dari Kutu AI.', 'Failed to load AI advice.');
+				return;
+			}
+			aiAdvice = { summary: res.summary, tips: res.tips };
+		} finally {
+			loadingAiAdvice = false;
+		}
+	}
+
 	let weekDayOptions = $derived([
 		{ day: 1, label: t(lang, 'Sen', 'Mon') },
 		{ day: 2, label: t(lang, 'Sel', 'Tue') },
@@ -54,18 +133,27 @@
 		{ day: 7, label: t(lang, 'Min', 'Sun') }
 	]);
 
-	let dropReasonLabels = $derived<Record<string, string>>({
-		too_many_books: t(lang, 'Berhenti: Terlalu Banyak Buku', 'Dropped: Too Many Books'),
-		overwhelmed: t(lang, 'Berhenti: Kewalahan', 'Dropped: Overwhelmed'),
-		lost_interest: t(lang, 'Berhenti: Kurang Cocok', 'Dropped: Lost Interest'),
-		other: t(lang, 'Berhenti', 'Dropped')
-	});
+	function formatShortDate(isoDate?: string): string {
+		if (!isoDate) return '—';
+		const d = new Date(`${isoDate}T00:00:00Z`);
+		if (Number.isNaN(d.getTime())) return isoDate;
+		return d.toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', {
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric',
+			timeZone: 'UTC'
+		});
+	}
+
+	function dayShortLabel(day: number): string {
+		return weekDayOptions.find((o) => o.day === day)?.label ?? String(day);
+	}
 
 	$effect(() => {
-		if (!selectedBookId || !shelfQueue.some((b) => b.id === selectedBookId)) {
-			const preferred = weeklyPlan.bookId && shelfQueue.some((b) => b.id === weeklyPlan.bookId)
+		if (!selectedBookId || !schedulableBooks.some((b) => b.id === selectedBookId)) {
+			const preferred = weeklyPlan.bookId && schedulableBooks.some((b) => b.id === weeklyPlan.bookId)
 				? weeklyPlan.bookId
-				: shelfQueue[0]?.id ?? '';
+				: schedulableBooks[0]?.id ?? '';
 			selectedBookId = preferred;
 		}
 		if (!daysInitialized && weeklyPlan.activeDaysOfWeek?.length) {
@@ -189,21 +277,6 @@
 			isAddingBook = false;
 		}
 	}
-
-	function formatScheduleDayLabel(isoDate: string): { weekday: string; dateText: string } {
-		const d = new Date(`${isoDate}T00:00:00Z`);
-		if (Number.isNaN(d.getTime())) return { weekday: '', dateText: isoDate };
-		const locale = lang === 'id' ? 'id-ID' : 'en-US';
-		return {
-			weekday: d.toLocaleDateString(locale, { weekday: 'short', timeZone: 'UTC' }),
-			dateText: d.toLocaleDateString(locale, {
-				day: 'numeric',
-				month: 'short',
-				year: 'numeric',
-				timeZone: 'UTC'
-			})
-		};
-	}
 </script>
 
 <svelte:head>
@@ -263,349 +336,377 @@
 		</div>
 	{/if}
 
-	<!-- 7-Day Habit Strip -->
-	<StreakWeek days={weekDays} />
+	<!-- Interactive Monthly Reading Calendar -->
+	<ReadingCalendar
+		bind:selectedDate
+		{todayIso}
+		{scheduleDays}
+		sessions={calendarSessions}
+		{lang}
+	/>
 
-	<!-- Reading Schedule Header Card -->
-	<section class="rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-xs space-y-3">
-		<div class="flex items-center justify-between">
-			<span class="rounded-lg bg-accent-subtle px-2.5 py-1 text-xs font-extrabold text-accent uppercase">
-				{weeklyPlan.scheduleId
-					? t(lang, 'Jadwal Aktif', 'Active Schedule')
-					: t(lang, 'Belum Ada Jadwal', 'No Schedule Yet')}
-			</span>
-			<span class="text-xs font-bold text-zinc-400">
-				~{weeklyPlan.projectedWeeklyPages} {t(lang, 'hlm / minggu', 'pages / week')}
-			</span>
+	<!-- Selected-Day Reading Agenda (To-Do + Logged Sessions) -->
+	<section class="rounded-3xl border border-zinc-200/90 bg-white p-5 shadow-xs space-y-4">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="min-w-0">
+				<div class="flex items-center gap-2">
+					<span class="text-[11px] font-extrabold tracking-wider text-accent uppercase">
+						{t(lang, 'Agenda Baca', 'Reading Agenda')}
+					</span>
+					{#if selectedDate === todayIso}
+						<span class="rounded-md bg-accent px-2 py-0.5 text-[10px] font-extrabold text-white uppercase">
+							{t(lang, 'Hari Ini', 'Today')}
+						</span>
+					{/if}
+				</div>
+				<h2 class="mt-0.5 text-base font-black capitalize text-zinc-900">
+					{selectedDateHeading}
+				</h2>
+			</div>
+
+			{#if selectedDayTasks.length > 0}
+				<span class="shrink-0 rounded-xl bg-zinc-100 px-2.5 py-1 text-xs font-extrabold text-zinc-600">
+					{selectedDayTasks.filter((d) => d.status === 'completed').length}/{selectedDayTasks.length} {t(lang, 'tuntas', 'done')}
+				</span>
+			{/if}
 		</div>
 
-		{#if weeklyPlan.scheduleId}
-			{@const dayCount = weeklyPlan.activeDaysOfWeek?.length ?? 7}
-			<div>
-				<p class="text-[11px] font-extrabold tracking-wider text-accent uppercase">
-					{weeklyPlan.recommendedBookTitle}
-				</p>
-				<h2 class="text-lg font-extrabold text-zinc-900">
-					{weeklyPlan.targetPagesPerDay} {t(lang, 'halaman per hari', 'pages per day')}
-				</h2>
-				<p class="mt-1 text-xs text-zinc-600 leading-relaxed">
-					{t(
-						lang,
-						`Membaca ${weeklyPlan.targetPagesPerDay} halaman selama ${dayCount} hari/minggu untuk "${weeklyPlan.recommendedBookTitle}".`,
-						`Reading ${weeklyPlan.targetPagesPerDay} pages across ${dayCount} day${dayCount === 1 ? '' : 's'}/week for "${weeklyPlan.recommendedBookTitle}".`
-					)}
-				</p>
+		{#if selectedDayTasks.length === 0 && selectedDaySessions.length === 0}
+			<div class="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-zinc-200 bg-zinc-50/60 p-6 text-center sm:flex-row sm:text-left">
+				<Mascot
+					mood={selectedDate < todayIso ? 'sleepy' : 'reading'}
+					size="md"
+					class="h-[92px] w-[92px]"
+					label={t(lang, 'Tidak ada jadwal di tanggal ini', 'No reading scheduled for this day')}
+				/>
+				<div class="min-w-0 flex-1 space-y-1">
+					<h3 class="text-sm font-extrabold text-zinc-800">
+						{selectedDate < todayIso
+							? t(lang, 'Tidak ada aktivitas tercatat di hari ini', 'No reading activity on this day')
+							: t(lang, 'Hari istirahat terjadwal', 'Scheduled rest day')}
+					</h3>
+					<p class="text-xs font-medium text-zinc-500">
+						{selectedDate < todayIso
+							? t(lang, 'Pilih tanggal lain dengan titik warna untuk melihat riwayat atau rencanamu.', 'Tap another date with a status dot to view past logs or upcoming plans.')
+							: t(lang, 'Tidak ada target wajib di tanggal ini — tetap bebas baca santai atau atur jadwal baru di bawah.', 'No mandatory pages on this date — feel free to read casually or generate a schedule below.')}
+					</p>
+				</div>
 			</div>
-
-			<!-- Reading Prediction Comparison -->
-
-{@const dayDifference =
-    weeklyPlan.targetFinishDate && weeklyPlan.predictedFinishDate
-        ? Math.round(
-            (
-                new Date(weeklyPlan.predictedFinishDate).getTime() -
-                new Date(weeklyPlan.targetFinishDate).getTime()
-            ) / 86400000
-        )
-        : null
-}
-
-<div class="grid grid-cols-2 gap-3 pt-2">
-
-    <!-- Target Finish Date -->
-    <div class="rounded-xl bg-zinc-50 p-3">
-        <p class="text-xs font-bold text-zinc-400 uppercase">
-            {t(lang, 'Target Selesai', 'Target Finish')}
-        </p>
-
-        <p class="mt-1 font-extrabold text-zinc-900">
-            {weeklyPlan.targetFinishDate
-    ? new Date(
-        weeklyPlan.targetFinishDate + 'T00:00:00Z'
-      ).toLocaleDateString(
-        lang === 'id' ? 'id-ID' : 'en-US',
-        {
-            day: 'numeric',
-            month: 'long',
-            year: 'numeric',
-            timeZone: 'UTC'
-        }
-      )
-    : '—'}
-        </p>
-			<p class="mt-1 text-xs text-zinc-500">
-				{t(lang,
-					'Berdasarkan jadwal membaca yang kamu atur.',
-					'Based on your planned reading schedule.')}
-			</p>
-    </div>
-
-    <!-- Predicted Finish Date -->
-    <div class="rounded-xl bg-teal-50 p-3">
-        <p class="text-xs font-bold text-teal-600 uppercase">
-            {t(lang, 'Prediksi Selesai', 'Predicted Finish')}
-        </p>
-
-        <p class="mt-1 font-extrabold text-teal-800">
-            {weeklyPlan.predictedFinishDate
-    ? new Date(
-        weeklyPlan.predictedFinishDate + 'T00:00:00Z'
-      ).toLocaleDateString(
-        lang === 'id' ? 'id-ID' : 'en-US',
-        {
-            day: 'numeric',
-            month: 'long',
-            year: 'numeric',
-            timeZone: 'UTC'
-        }
-      )
-    : '—'}
-        </p>
-		<p class="mt-1 text-xs text-teal-600">
-    {t(lang,
-        'Berdasarkan kebiasaan membaca aktualmu.',
-        'Based on your actual reading habits.')}
-</p>
-    </div>
-
-    <!-- Target Reading Pace -->
-    <div class="rounded-xl bg-zinc-50 p-3">
-        <p class="text-xs text-zinc-500">
-            {t(lang, 'Target Membaca', 'Target Pace')}
-        </p>
-
-        <p class="mt-1 text-xl font-extrabold text-zinc-900">
-            {weeklyPlan.targetPagesPerDay}
-        </p>
-
-        <p class="text-xs text-zinc-400">
-            {t(lang, 'halaman/hari terjadwal', 'pages/scheduled day')}
-        </p>
-    </div>
-
-    <!-- Actual Reading Pace -->
-    <div class="rounded-xl bg-teal-50 p-3">
-        <p class="text-xs text-teal-600">
-            {t(lang, 'Rata-rata Aktual', 'Actual Pace')}
-        </p>
-
-        <p class="mt-1 text-xl font-extrabold text-teal-800">
-            {weeklyPlan.estimatedPagesPerDay?.toFixed(1) ?? '—'}
-        </p>
-
-        <p class="text-xs text-teal-600">
-            {t(lang, 'halaman/hari kalender', 'pages/calendar day')}
-        </p>
-    </div>
-
-</div>
-
-<!-- Temporary Prediction Indicator -->
-
-{#if weeklyPlan.historyDays != null
-    && weeklyPlan.historyDays > 0
-    && weeklyPlan.historyDays < 7}
-
-    <div class="rounded-xl border border-amber-200 bg-amber-50 p-4">
-
-        <p class="inline-flex items-center gap-1.5 text-sm font-bold text-amber-800">
-            <Icon name="info" class="h-4 w-4 shrink-0" />
-            <span>{t(lang, 'Estimasi Sementara', 'Temporary Estimation')}</span>
-        </p>
-
-        <p class="mt-2 text-xs leading-relaxed text-amber-700">
-            {t(lang,
-                `Histori membacamu baru tercatat pada ${weeklyPlan.historyDays} hari aktif. Tambahkan aktivitas membaca pada hari berikutnya agar prediksi lebih representatif.`,
-                `You have reading history from ${weeklyPlan.historyDays} active days. Keep logging your reading activity to improve the estimation.`)}
-        </p>
-
-        <div class="mt-3 h-2 overflow-hidden rounded-full bg-amber-200">
-            <div
-                class="h-full rounded-full bg-amber-500 transition-all"
-                style:width={`${Math.min(
-                    weeklyPlan.historyDays / 7 * 100,
-                    100
-                )}%`}
-            ></div>
-        </div>
-
-        <p class="mt-2 text-xs text-amber-700">
-            {weeklyPlan.historyDays}/7
-            {t(lang, 'hari aktif membaca', 'active reading days')}
-        </p>
-
-    </div>
-
-{/if}
-
-<!-- Prediction Status and Recommendation -->
-
-{#if dayDifference !== null}
-
-    <div class="rounded-2xl border border-teal-100 bg-teal-50 p-4">
-        <div class="mb-2 flex items-center gap-3">
-            <Mascot
-                mood={dayDifference < 0 ? 'excited' : dayDifference === 0 ? 'cheering' : 'thinking'}
-                size="md"
-                label={dayDifference <= 0 ? t(lang, 'Kutu senang', 'Kutu cheering') : t(lang, 'Kutu menyemangati', 'Kutu encouraging')}
-            />
-            <div class="min-w-0">
-                {#if dayDifference < 0}
-                    <p class="inline-flex items-center gap-1.5 text-sm font-extrabold text-teal-800">
-                        <Icon name="check-circle" class="h-4 w-4 shrink-0 text-teal-600" />
-                        <span>{t(lang,
-                            `${Math.abs(dayDifference)} hari lebih awal`,
-                            `${Math.abs(dayDifference)} days ahead of schedule`)}</span>
-                    </p>
-                {:else if dayDifference > 0}
-                    <p class="inline-flex items-center gap-1.5 text-sm font-extrabold text-amber-700">
-                        <Icon name="alert-triangle" class="h-4 w-4 shrink-0 text-amber-600" />
-                        <span>{t(lang,
-                            `Diperkirakan terlambat ${dayDifference} hari`,
-                            `Estimated to be ${dayDifference} days behind schedule`)}</span>
-                    </p>
-                {:else}
-                    <p class="inline-flex items-center gap-1.5 text-sm font-extrabold text-teal-800">
-                        <Icon name="target" class="h-4 w-4 shrink-0 text-teal-600" />
-                        <span>{t(lang, 'Prediksi sesuai target!', 'Your prediction is on target!')}</span>
-                    </p>
-                {/if}
-                <p class="mt-0.5 inline-flex items-center gap-1 text-xs font-bold text-teal-700">
-                    <Icon name="trending-up" class="h-3.5 w-3.5" />
-                    <span>{t(lang, 'Rekomendasi Membaca', 'Reading Recommendation')}</span>
-                </p>
-            </div>
-        </div>
-
-        {#if dayDifference < 0}
-
-            <p class="mt-1 text-sm leading-relaxed text-zinc-600">
-                {t(lang,
-                    'Kebiasaan membacamu saat ini mendukung target selesai. Pertahankan konsistensimu!',
-                    'Your current reading habit supports your target. Keep up the consistency!')}
-            </p>
-
-        {:else if dayDifference > 0}
-
-            {#if weeklyPlan.requiredPagesPerReadingDay != null}
-
-    <div class="mt-3 grid grid-cols-2 gap-2">
-
-        <div class="rounded-xl bg-white p-3">
-            <p class="text-xs text-zinc-500">
-                {t(lang, 'Sisa Halaman', 'Remaining Pages')}
-            </p>
-            <p class="mt-1 text-xl font-bold text-teal-700">
-                {weeklyPlan.remainingPages}
-            </p>
-        </div>
-
-        <div class="rounded-xl bg-white p-3">
-            <p class="text-xs text-zinc-500">
-                {t(lang, 'Sisa Hari Terjadwal', 'Remaining Reading Days')}
-            </p>
-            <p class="mt-1 text-xl font-bold text-teal-700">
-                {weeklyPlan.remainingReadingDays}
-            </p>
-        </div>
-
-    </div>
-
-    <div class="mt-3 rounded-xl bg-white p-3">
-
-        <p class="text-xs text-zinc-500">
-            {t(lang,
-                'Target Membaca yang Dibutuhkan',
-                'Required Reading Pace')}
-        </p>
-
-        <p class="mt-1 text-xl font-bold text-teal-700">
-            {weeklyPlan.requiredPagesPerReadingDay}
-            {t(lang, 'hlm/hari terjadwal', 'pages/scheduled day')}
-        </p>
-
-        <p class="mt-2 text-sm leading-relaxed text-zinc-600">
-            {t(lang,
-                `Untuk mencapai target selesai, kamu perlu membaca minimal ${weeklyPlan.requiredPagesPerReadingDay} halaman pada setiap hari membaca yang tersisa. Jika terlalu berat, pertimbangkan memperpanjang jadwal.`,
-                `To reach your target, read at least ${weeklyPlan.requiredPagesPerReadingDay} pages on each remaining scheduled reading day. Consider extending your schedule if needed.`)}
-        </p>
-
-    </div>
-
-{:else}
-
-    <p class="mt-2 text-sm text-zinc-600">
-        {t(lang,
-            'Tidak ada hari membaca yang tersisa sebelum target selesai. Silakan sesuaikan kembali jadwal membacamu.',
-            'No scheduled reading days remain before your deadline. Please adjust your reading schedule.')}
-    </p>
-
-{/if}
-
-        {:else}
-
-            <p class="mt-1 text-sm text-zinc-600">
-                {t(lang,
-                    'Pertahankan kebiasaan membacamu untuk menyelesaikan buku tepat waktu.',
-                    'Maintain your reading habit to finish the book on time.')}
-            </p>
-
-        {/if}
-
-        <p class="mt-3 text-xs text-zinc-500">
-            {t(lang,
-                'Prediksi dapat berubah mengikuti histori membaca terbaru.',
-                'Predictions may change based on your latest reading history.')}
-        </p>
-
-    </div>
-
-{:else}
-
-    <div class="flex items-center gap-3 rounded-2xl bg-zinc-50 p-4">
-        <Mascot mood="sleepy" size="md" label={t(lang, 'Kutu menunggu catatan', 'Kutu waiting for logs')} />
-        <p class="text-xs font-medium text-zinc-500 leading-relaxed">
-            {t(lang,
-                'Prediksi belum tersedia. Catat sesi membaca untuk mendapatkan estimasi berdasarkan kebiasaan membacamu.',
-                'Prediction unavailable. Log reading sessions to receive a personalized estimation.')}
-        </p>
-    </div>
-
-{/if}
-
 		{:else}
-			<div>
-				<h2 class="text-base font-extrabold text-zinc-900">
-					{t(lang, 'Rencanakan pekan bacamu', 'Plan your reading week')}
-				</h2>
-				<p class="mt-1 text-xs text-zinc-500 leading-relaxed">
-					{t(lang, 'Pilih buku dari rakmu di bawah untuk membuat target halaman mingguan.', weeklyPlan.rationale)}
-				</p>
-			</div>
-		{/if}
+			<!-- Scheduled To-Do Targets -->
+			{#if selectedDayTasks.length > 0}
+				<div class="space-y-2.5">
+					<h3 class="text-[11px] font-extrabold tracking-wider text-zinc-400 uppercase">
+						{t(lang, 'Target Terjadwal', 'Scheduled Targets')}
+					</h3>
+					{#each selectedDayTasks as day (day.scheduleDayId)}
+						{@const matchedBook = day.bookId ? bookMap.get(day.bookId) : undefined}
+						<div class="flex flex-col gap-3 rounded-2xl border border-zinc-200/90 bg-zinc-50/60 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+							<div class="flex min-w-0 items-center gap-3">
+								{#if matchedBook}
+									<BookCover
+										title={matchedBook.title}
+										author={matchedBook.author}
+										genre={matchedBook.genre}
+										size="sm"
+									/>
+								{:else}
+									<span class="flex h-12 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+										<Icon name="book-open" class="h-5 w-5" />
+									</span>
+								{/if}
+								<div class="min-w-0 flex-1">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span
+											class="rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase {day.status === 'completed'
+												? 'bg-emerald-100 text-emerald-700'
+												: day.status === 'missed'
+													? 'bg-red-100 text-red-600'
+													: 'bg-accent-subtle text-accent-text'}"
+										>
+											{day.status === 'completed'
+												? t(lang, 'Selesai', 'Completed')
+												: day.status === 'missed'
+													? t(lang, 'Terlewat', 'Missed')
+													: t(lang, 'Terjadwal', 'Scheduled')}
+										</span>
+									</div>
+									<div class="mt-0.5 truncate text-sm font-extrabold text-zinc-900">
+										{day.bookTitle}
+									</div>
+									<p class="text-xs font-semibold text-zinc-500">
+										{t(lang, `Target baca ${day.targetPages} halaman`, `Target: read ${day.targetPages} pages`)}
+									</p>
+								</div>
+							</div>
 
-		<div class="pt-2">
+							<div class="flex shrink-0 items-center gap-2">
+								<button
+									type="button"
+									disabled={busyDayId === day.scheduleDayId}
+									onclick={() => handleToggleDayStatus(day.scheduleDayId, day.status)}
+									class="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-50 sm:flex-none {day.status === 'completed'
+										? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+										: 'border-zinc-200 bg-white text-zinc-700 hover:border-accent hover:text-accent'}"
+								>
+									<Icon name="check" class="h-3.5 w-3.5" strokeWidth={2.6} />
+									<span>
+										{day.status === 'completed'
+											? t(lang, 'Selesai', 'Done')
+											: t(lang, 'Tandai Selesai', 'Mark Done')}
+									</span>
+								</button>
+
+								{#if day.bookId}
+									<a
+										href="/books/{day.bookId}"
+										class="btn-tactile inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border-teal-900 bg-accent px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-accent-hover sm:flex-none"
+									>
+										<Icon name="book-open" class="h-3.5 w-3.5" />
+										<span>{t(lang, 'Catat Sesi', 'Log Session')}</span>
+									</a>
+								{/if}
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+
+			<!-- Logged Sessions on Selected Date -->
+			{#if selectedDaySessions.length > 0}
+				<div class="space-y-2.5">
+					<h3 class="text-[11px] font-extrabold tracking-wider text-zinc-400 uppercase">
+						{t(lang, 'Sesi Tercatat di Tanggal Ini', 'Sessions Logged on This Date')}
+					</h3>
+					{#each selectedDaySessions as sess (sess.id)}
+						<a
+							href="/books/{sess.bookId}"
+							class="flex items-start justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 text-xs transition hover:border-emerald-300"
+						>
+							<div class="min-w-0 flex-1 space-y-0.5">
+								<div class="truncate font-extrabold text-zinc-900">{sess.bookTitle}</div>
+								<div class="font-bold text-emerald-700">
+									+{sess.pagesRead} {t(lang, 'halaman', 'pages')}
+									<span class="font-semibold text-zinc-500">
+										({t(lang, 'hlm.', 'p.')} {sess.startPage} → {sess.currentPage})
+									</span>
+									{#if sess.minutesRead}
+										<span class="font-semibold text-zinc-500"> · {sess.minutesRead} {t(lang, 'mnt', 'min')}</span>
+									{/if}
+								</div>
+								{#if sess.notes}
+									<p class="truncate text-zinc-500 italic">“{sess.notes}”</p>
+								{/if}
+							</div>
+							<span class="shrink-0 rounded-lg bg-accent-subtle px-2 py-0.5 text-[11px] font-extrabold text-accent-text">
+								+{sess.xpEarned} XP
+							</span>
+						</a>
+					{/each}
+				</div>
+			{/if}
+		{/if}
+	</section>
+
+	<!-- Compact Multi-Book Active Schedules & Forecast Overview -->
+	<section class="rounded-3xl border border-zinc-200/90 bg-white p-5 shadow-xs space-y-4">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="flex items-center gap-2">
+				<span class="rounded-lg bg-accent-subtle px-2.5 py-1 text-[11px] font-extrabold text-accent uppercase">
+					{activeSchedules.length > 0
+						? t(lang, `Jadwal Aktif (${activeSchedules.length})`, `Active Schedules (${activeSchedules.length})`)
+						: t(lang, 'Belum Ada Jadwal', 'No Schedule Yet')}
+				</span>
+				{#if totalWeeklyPages > 0}
+					<span class="text-xs font-bold text-zinc-400">
+						~{totalWeeklyPages} {t(lang, 'hlm / minggu', 'pg / week')}
+					</span>
+				{/if}
+			</div>
+
 			<button
 				type="button"
 				onclick={() => (showScheduleGenerator = !showScheduleGenerator)}
-				class="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border-2 border-zinc-200 bg-zinc-50 px-4 py-2 text-xs font-extrabold text-zinc-700 transition-colors hover:border-accent/40 hover:bg-accent-subtle hover:text-accent-text"
+				class="inline-flex items-center gap-1.5 rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-extrabold text-zinc-700 transition-colors hover:border-accent/40 hover:bg-accent-subtle hover:text-accent-text"
 			>
-				<Icon name="sliders" class="h-3.5 w-3.5" />
+				<Icon name={showScheduleGenerator ? 'x' : 'sliders'} class="h-3.5 w-3.5" />
 				<span>
 					{showScheduleGenerator
-						? t(lang, 'Sembunyikan Pengaturan Jadwal', 'Hide Schedule Generator')
-						: t(lang, 'Atur / Buat Jadwal Baca', 'Customize / Generate Schedule')}
+						? t(lang, 'Tutup', 'Close')
+						: t(lang, 'Atur Jadwal', 'Edit Schedule')}
 				</span>
 			</button>
 		</div>
 
+		{#if activeSchedules.length > 0}
+			<div class="space-y-2.5">
+				{#each activeSchedules as plan (plan.scheduleId)}
+					{@const matchedBook = plan.bookId ? bookMap.get(plan.bookId) : undefined}
+					{@const dayDiff =
+						plan.targetFinishDate && plan.predictedFinishDate
+							? Math.round(
+									(new Date(plan.predictedFinishDate).getTime() -
+										new Date(plan.targetFinishDate).getTime()) /
+										86400000
+								)
+							: null}
+					{@const daysList = plan.activeDaysOfWeek ?? [1, 2, 3, 4, 5, 6, 7]}
+					<a
+						href={plan.bookId ? `/books/${plan.bookId}` : '/'}
+						class="group block rounded-2xl border border-zinc-200/90 bg-zinc-50/60 p-3.5 transition hover:border-accent/40 hover:bg-white"
+					>
+						<div class="flex items-start gap-3">
+							{#if matchedBook}
+								<BookCover
+									title={matchedBook.title}
+									author={matchedBook.author}
+									genre={matchedBook.genre}
+									size="sm"
+								/>
+							{:else}
+								<span class="flex h-12 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+									<Icon name="book-open" class="h-4 w-4" />
+								</span>
+							{/if}
+
+							<div class="min-w-0 flex-1 space-y-1.5">
+								<div class="flex items-start justify-between gap-2">
+									<div class="min-w-0">
+										<h3 class="truncate text-sm font-extrabold text-zinc-900 group-hover:text-accent transition-colors">
+											{plan.recommendedBookTitle}
+										</h3>
+										<p class="text-xs font-semibold text-zinc-500">
+											{plan.targetPagesPerDay} {t(lang, 'hlm/sesi', 'pg/session')} · {t(lang, 'Target selesai', 'Target')} {formatShortDate(plan.targetFinishDate)}
+										</p>
+									</div>
+									<span class="mt-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-extrabold text-accent">
+										<span class="hidden sm:inline">{t(lang, 'Prediksi', 'Forecast')}</span>
+										<Icon name="arrow-right" class="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+									</span>
+								</div>
+
+								<div class="flex flex-wrap items-center gap-1.5">
+									{#each daysList as d (d)}
+										<span class="rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-extrabold text-zinc-600">
+											{dayShortLabel(d)}
+										</span>
+									{/each}
+
+									{#if dayDiff !== null}
+										{#if dayDiff < 0}
+											<span class="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+												<Icon name="check-circle" class="h-3 w-3" />
+												{t(lang, `${Math.abs(dayDiff)} hari lebih cepat`, `${Math.abs(dayDiff)}d ahead`)}
+											</span>
+										{:else if dayDiff === 0}
+											<span class="inline-flex items-center gap-1 rounded-md bg-teal-100 px-2 py-0.5 text-[10px] font-extrabold text-teal-800">
+												<Icon name="target" class="h-3 w-3" />
+												{t(lang, 'Sesuai target', 'On target')}
+											</span>
+										{:else}
+											<span class="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+												<Icon name="alert-triangle" class="h-3 w-3" />
+												{t(lang, `Telat ${dayDiff} hari`, `${dayDiff}d behind`)}
+												{#if plan.requiredPagesPerReadingDay}
+													· {plan.requiredPagesPerReadingDay} {t(lang, 'hlm/sesi', 'pg/day')}
+												{/if}
+											</span>
+										{/if}
+									{:else}
+										<span class="inline-flex items-center gap-1 rounded-md bg-zinc-200/70 px-2 py-0.5 text-[10px] font-bold text-zinc-500">
+											{t(lang, 'Catat 1 sesi untuk prediksi', 'Log 1 session for forecast')}
+										</span>
+									{/if}
+								</div>
+							</div>
+						</div>
+					</a>
+				{/each}
+			</div>
+
+			<!-- Optional Kutu AI Schedule Coach (Real Gemini BYOK) -->
+			<div class="border-t border-zinc-100 pt-3.5 space-y-3">
+				{#if geminiApiKey}
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-800">
+							<Icon name="star" class="h-3.5 w-3.5 text-accent" />
+							<span>{t(lang, 'Saran Jadwal Kutu AI', 'Kutu AI Schedule Coach')}</span>
+						</span>
+						<button
+							type="button"
+							disabled={loadingAiAdvice}
+							onclick={handleAskAiCoach}
+							class="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-extrabold text-teal-800 transition hover:bg-teal-100 disabled:opacity-50"
+						>
+							<Icon name="zap" class="h-3.5 w-3.5" />
+							<span>
+								{loadingAiAdvice
+									? t(lang, 'Menyusun saran...', 'Thinking...')
+									: aiAdvice
+										? t(lang, 'Segarkan Saran AI', 'Refresh AI Tips')
+										: t(lang, 'Minta Saran Jadwal AI', 'Ask AI Schedule Tips')}
+							</span>
+						</button>
+					</div>
+
+					{#if aiAdviceError}
+						<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+							<Icon name="alert-triangle" class="h-3.5 w-3.5 shrink-0" />
+							<span>{aiAdviceError}</span>
+						</div>
+					{/if}
+
+					{#if aiAdvice}
+						<div class="rounded-2xl border border-teal-200/80 bg-teal-50/60 p-3.5 space-y-2.5">
+							<div class="flex items-start gap-2.5">
+								<Mascot mood="excited" size="sm" class="w-12 shrink-0" label="Kutu AI" />
+								<p class="text-xs font-bold leading-relaxed text-teal-950">
+									{aiAdvice.summary}
+								</p>
+							</div>
+							{#if aiAdvice.tips.length > 0}
+								<ul class="space-y-1.5 pl-1 text-xs font-semibold text-teal-900/85">
+									{#each aiAdvice.tips as tip, i (i)}
+										<li class="flex items-start gap-2">
+											<Icon name="check-circle" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+											<span>{tip}</span>
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						</div>
+					{/if}
+				{:else}
+					<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+						<span class="inline-flex items-center gap-1.5 font-semibold text-zinc-500">
+							<Icon name="star" class="h-3.5 w-3.5 text-zinc-400" />
+							<span>{t(lang, 'Ingin saran jadwal personal dari Kutu AI?', 'Want personal schedule coaching from Kutu AI?')}</span>
+						</span>
+						<a href="/settings" class="inline-flex items-center gap-1 font-extrabold text-accent hover:underline">
+							<span>{t(lang, 'Pasang Gemini Key', 'Add Gemini Key')}</span>
+							<Icon name="arrow-right" class="h-3.5 w-3.5" />
+						</a>
+					</div>
+				{/if}
+			</div>
+		{:else}
+			<div class="rounded-2xl border border-dashed border-zinc-200 bg-zinc-50/70 p-4 text-center space-y-1">
+				<h2 class="text-sm font-extrabold text-zinc-900">
+					{t(lang, 'Rencanakan pekan bacamu', 'Plan your reading week')}
+				</h2>
+				<p class="text-xs text-zinc-500">
+					{t(lang, 'Klik "Atur Jadwal" untuk menyusun target harian dan kalender baca bukumu.', 'Click "Edit Schedule" to build daily page targets and fill your calendar.')}
+				</p>
+			</div>
+		{/if}
+
 		{#if showScheduleGenerator}
-			<form onsubmit={handleGenerateSchedule} class="mt-3 space-y-3 border-t border-zinc-100 pt-3 text-xs">
+			<form onsubmit={handleGenerateSchedule} class="space-y-3 border-t border-zinc-100 pt-4 text-xs">
 				<div>
 					<label for="sched-book" class="block font-bold text-zinc-700">
 						{t(lang, 'Buku Fokus', 'Focus Book')}
 					</label>
-					{#if shelfQueue.length === 0}
+					{#if schedulableBooks.length === 0}
 						<p class="mt-1 rounded-xl border border-dashed border-zinc-200 bg-zinc-50 px-3 py-2 text-zinc-500">
 							{t(lang, 'Belum ada buku aktif di rakmu — tambahkan dulu di bawah.', 'No active books on your shelf yet — add one below first.')}
 						</p>
@@ -615,7 +716,7 @@
 							bind:value={selectedBookId}
 							class="mt-1 h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-900"
 						>
-							{#each shelfQueue as b (b.id)}
+							{#each schedulableBooks as b (b.id)}
 								<option value={b.id}>
 									{b.title} ({Math.max(0, b.totalPages - b.currentPage)} {t(lang, 'hlm tersisa', 'pg left')})
 								</option>
@@ -661,80 +762,25 @@
 
 				<button
 					type="submit"
-					disabled={isGeneratingSchedule || shelfQueue.length === 0}
+					disabled={isGeneratingSchedule || schedulableBooks.length === 0}
 					class="btn-tactile flex min-h-[44px] w-full items-center justify-center rounded-xl border-teal-900 bg-accent px-4 py-2 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
 				>
 					{isGeneratingSchedule
 						? t(lang, 'Menyusun Jadwal...', 'Generating Schedule...')
-						: t(lang, 'Buat Jadwal Mingguan', 'Generate Weekly Schedule')}
+						: t(lang, 'Simpan Jadwal Buku', 'Save Book Schedule')}
 				</button>
 			</form>
 		{/if}
 	</section>
 
-	<!-- Daily Schedule Breakdown -->
-	<section class="space-y-3">
-		<div class="flex items-center gap-3">
-			<div class="h-px flex-1 bg-zinc-200"></div>
-			<h2 class="text-xs font-extrabold tracking-wider text-zinc-400 uppercase">
-				{t(lang, 'Target Jadwal Harian', 'Daily Schedule Targets')}
-			</h2>
-			<div class="h-px flex-1 bg-zinc-200"></div>
-		</div>
-
-		{#if scheduleDays.length === 0}
-			<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-6 text-center space-y-2">
-				<div class="mx-auto flex justify-center">
-					<Mascot mood="sleepy" size="md" label={t(lang, 'Belum ada jadwal harian', 'No daily schedule yet')} />
-				</div>
-				<p class="text-xs font-semibold text-zinc-400">
-					{t(lang, 'Buat jadwal di atas untuk memunculkan target harianmu.', 'Generate a schedule above to create your upcoming daily reading targets.')}
-				</p>
-			</div>
-		{:else}
-			<div class="space-y-2">
-				{#each scheduleDays as day (day.scheduleDayId)}
-					{@const fmt = formatScheduleDayLabel(day.scheduledDate)}
-					<div class="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/90 bg-white px-4 py-3 text-xs shadow-xs">
-						<div class="min-w-0 flex-1">
-							<div class="truncate font-extrabold text-zinc-900">
-								{fmt.weekday || day.dayName} · {day.bookTitle}
-							</div>
-							<p class="text-[11px] text-zinc-400">
-								{fmt.dateText} · {t(lang, 'Target', 'Target')}: {day.targetPages} {t(lang, 'halaman', 'pages')}
-							</p>
-						</div>
-						<button
-							type="button"
-							disabled={busyDayId === day.scheduleDayId}
-							onclick={() => handleToggleDayStatus(day.scheduleDayId, day.status)}
-							title={t(lang, 'Ketuk untuk ubah status selesai/menunggu', 'Click to toggle completed/pending')}
-							class="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold uppercase transition disabled:opacity-50 {day.status === 'completed'
-								? 'border-reward-muted bg-reward-subtle text-reward-text hover:opacity-80'
-								: day.status === 'missed'
-									? 'border-red-200 bg-red-50 text-red-600 hover:border-accent hover:text-accent'
-									: 'border-zinc-200 bg-zinc-100 text-zinc-600 hover:border-accent hover:text-accent'}"
-						>
-							{#if day.status === 'completed'}
-								<Icon name="check" class="h-3 w-3" strokeWidth={2.6} />
-								<span>{t(lang, 'Selesai', 'Completed')}</span>
-							{:else if day.status === 'missed'}
-								<span>{t(lang, 'Terlewat', 'Missed')}</span>
-							{:else}
-								<span>{t(lang, 'Menunggu', 'Pending')}</span>
-							{/if}
-						</button>
-					</div>
-				{/each}
-			</div>
-		{/if}
-	</section>
-
-	<!-- Reading Queue & Shelf -->
+	<!-- Planned / Up-Next Queue (Only books waiting to be started, avoiding Jurnal duplication) -->
 	<section class="space-y-3">
 		<div class="flex items-center justify-between gap-2">
 			<h2 class="text-xs font-extrabold tracking-wider text-zinc-400 uppercase">
-				{t(lang, 'Rak & Antrean Baca', 'Shelf & Concurrency Queue')}
+				{t(lang, 'Antrean Rencana', 'Up Next Queue')}
+				{#if plannedQueue.length > 0}
+					<span class="ml-1 text-zinc-500">({plannedQueue.length})</span>
+				{/if}
 			</h2>
 			<button
 				type="button"
@@ -843,45 +889,29 @@
 			</form>
 		{/if}
 
-		{#if shelfQueue.length === 0}
-			<div class="rounded-2xl border-2 border-dashed border-zinc-200 bg-white p-7 text-center space-y-2.5">
-				<div class="mx-auto flex justify-center">
-					<Mascot mood="sleepy" size="lg" label={t(lang, 'Antrean baca kosong', 'Empty reading queue')} />
-				</div>
-				<p class="text-xs font-semibold text-zinc-500">
-					{t(lang, 'Belum ada buku di antrean bacamu. Tambahkan buku untuk mulai membuat jadwal.', 'No books in your queue yet. Add a book to start planning.')}
-				</p>
-			</div>
+		{#if plannedQueue.length === 0}
+			<p class="rounded-2xl border border-dashed border-zinc-200 bg-white px-4 py-3 text-center text-xs font-medium text-zinc-500">
+				{t(lang, 'Tidak ada buku di antrean rencana. Buku yang sedang dibaca tampil di Jurnal & Jadwal Aktif di atas.', 'No queued books waiting. Active books appear in your Journal and Active Schedules above.')}
+			</p>
 		{:else}
-			<div class="space-y-2.5">
-				{#each shelfQueue as book (book.id)}
+			<div class="space-y-2">
+				{#each plannedQueue as book (book.id)}
 					<a
 						href="/books/{book.id}"
-						class="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs transition-colors hover:border-accent/35 hover:shadow-sm"
+						class="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/90 bg-white p-3.5 shadow-xs transition-colors hover:border-accent/35 hover:shadow-sm"
 					>
-						<div class="min-w-0 flex-1">
-							<h3 class="truncate text-sm font-extrabold text-zinc-900">{book.title}</h3>
-							<p class="truncate text-xs text-zinc-500">
-								{book.author} · {book.currentPage}/{book.totalPages} {t(lang, 'halaman', 'pages')}
-							</p>
+						<div class="flex min-w-0 flex-1 items-center gap-3">
+							<BookCover title={book.title} author={book.author} genre={book.genre} size="sm" />
+							<div class="min-w-0 flex-1">
+								<h3 class="truncate text-sm font-extrabold text-zinc-900">{book.title}</h3>
+								<p class="truncate text-xs text-zinc-500">
+									{book.author} · {book.currentPage}/{book.totalPages} {t(lang, 'halaman', 'pages')}
+								</p>
+							</div>
 						</div>
-						{#if book.status === 'reading'}
-							<span class="shrink-0 rounded-lg bg-accent-subtle px-2.5 py-1 text-[11px] font-extrabold text-accent uppercase">
-								{t(lang, 'Dibaca', 'Reading')}
-							</span>
-						{:else if book.status === 'paused'}
-							<span class="shrink-0 rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-700 uppercase">
-								{t(lang, 'Jeda', 'Paused')}
-							</span>
-						{:else if book.status === 'dropped'}
-							<span class="shrink-0 rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-extrabold text-red-600 uppercase">
-								{book.dropReason ? dropReasonLabels[book.dropReason] : t(lang, 'Berhenti', 'Dropped')}
-							</span>
-						{:else}
-							<span class="shrink-0 rounded-lg bg-zinc-100 px-2.5 py-1 text-[11px] font-extrabold text-zinc-500 uppercase">
-								{t(lang, 'Rencana', 'Planned')}
-							</span>
-						{/if}
+						<span class="shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-extrabold uppercase {book.status === 'paused' ? 'bg-amber-50 text-amber-700' : 'bg-zinc-100 text-zinc-500'}">
+							{book.status === 'paused' ? t(lang, 'Jeda', 'Paused') : t(lang, 'Rencana', 'Planned')}
+						</span>
 					</a>
 				{/each}
 			</div>

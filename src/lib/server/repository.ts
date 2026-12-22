@@ -23,6 +23,7 @@ import type {
 	Badge,
 	Book,
 	BookStatus,
+	CalendarSessionItem,
 	DailyGoal,
 	DropReason,
 	GenerateScheduleInput,
@@ -176,33 +177,51 @@ async function upsertGenreTx(tx: SqlClient, genreName: string | undefined): Prom
  * Evaluates all master achievement badges (`streak_days`, `books_finished`, `pages_read`)
  * and inserts any newly earned rows into `user_badge`.
  */
-async function evaluateAndAwardBadgesTx(tx: SqlClient, userId: string): Promise<void> {
-	await tx`
-		INSERT INTO user_badge (userid, badgeid)
-		SELECT ${userId}, b.badgeid
-		FROM badge b
-		CROSS JOIN (
-			SELECT
-				COALESCE(u.longeststreak, 0) AS max_streak,
-				(
-					SELECT COUNT(*)::int
-					FROM user_book ub
-					WHERE ub.userid = u.userid AND ub.status = 'finished'
-				) AS finished_books,
-				COALESCE((
-					SELECT SUM(pl.pagesread)::int
-					FROM progress_log pl
-					JOIN user_book ub ON ub.userbookid = pl.userbookid
-					WHERE ub.userid = u.userid
-				), 0) AS total_pages
-			FROM app_user u
-			WHERE u.userid = ${userId}
-		) stats
-		WHERE (b.criteriatype = 'streak_days' AND stats.max_streak >= b.criteriavalue)
-		   OR (b.criteriatype = 'books_finished' AND stats.finished_books >= b.criteriavalue)
-		   OR (b.criteriatype = 'pages_read' AND stats.total_pages >= b.criteriavalue)
-		ON CONFLICT (userid, badgeid) DO NOTHING
+async function evaluateAndAwardBadgesTx(
+	tx: SqlClient,
+	userId: string
+): Promise<{ id: string; title: string; description: string }[]> {
+	const rows = await tx`
+		WITH inserted AS (
+			INSERT INTO user_badge (userid, badgeid)
+			SELECT ${userId}, b.badgeid
+			FROM badge b
+			CROSS JOIN (
+				SELECT
+					COALESCE(u.longeststreak, 0) AS max_streak,
+					(
+						SELECT COUNT(*)::int
+						FROM user_book ub
+						WHERE ub.userid = u.userid AND ub.status = 'finished'
+					) AS finished_books,
+					COALESCE((
+						SELECT SUM(pl.pagesread)::int
+						FROM progress_log pl
+						JOIN user_book ub ON ub.userbookid = pl.userbookid
+						WHERE ub.userid = u.userid
+					), 0) AS total_pages
+				FROM app_user u
+				WHERE u.userid = ${userId}
+			) stats
+			WHERE (b.criteriatype = 'streak_days' AND stats.max_streak >= b.criteriavalue)
+			   OR (b.criteriatype = 'books_finished' AND stats.finished_books >= b.criteriavalue)
+			   OR (b.criteriatype = 'pages_read' AND stats.total_pages >= b.criteriavalue)
+			ON CONFLICT (userid, badgeid) DO NOTHING
+			RETURNING badgeid
+		)
+		SELECT
+			b.badgeid AS "id",
+			b.badgename AS "title",
+			b.description
+		FROM inserted i
+		JOIN badge b ON b.badgeid = i.badgeid
 	`;
+
+	return rows.map((r) => ({
+		id: String(r.id).trim(),
+		title: String(r.title),
+		description: String(r.description)
+	}));
 }
 
 // --- Server Reads ---
@@ -662,12 +681,58 @@ export async function fetchReadingPrediction(
 	}
 }
 
-export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyPlanPreview> {
+async function mapScheduleRowToWeeklyPlan(
+	sql: NonNullable<ReturnType<typeof getDb>>,
+	sched: Record<string, unknown>,
+	userId: string
+): Promise<WeeklyPlanPreview> {
+	const scheduleId = String(sched.scheduleId).trim();
+	const userBookId = String(sched.userBookId).trim();
+	const [dayRows, pred] = await Promise.all([
+		sql`
+			SELECT dayofweek AS "dayOfWeek"
+			FROM schedule_reading_day
+			WHERE scheduleid = ${scheduleId}
+			ORDER BY dayofweek ASC
+		`,
+		fetchReadingPrediction(userBookId, userId)
+	]);
+
+	const activeDays =
+		dayRows.length > 0 ? dayRows.map((d) => Number(d.dayOfWeek)) : [1, 2, 3, 4, 5, 6, 7];
+	const targetPagesPerDay = Number(sched.targetPagesPerDay);
+	const remainingPages = pred?.remainingPages ?? Number(sched.remainingPages);
+	const remainingReadingDays = Number(sched.remainingReadingDays);
+	const bookTitle = String(sched.bookTitle ?? '');
+
+	return {
+		scheduleId,
+		bookId: String(sched.bookId).trim(),
+		targetPagesPerDay,
+		estimatedPagesPerDay: pred?.avgPagesPerDay ?? undefined,
+		targetFinishDate: (sched.targetFinishDate as string | null) ?? undefined,
+		predictedFinishDate: pred?.predictedFinishDate ?? undefined,
+		historyDays: Number(sched.historyDays ?? 0),
+		remainingPages,
+		remainingReadingDays,
+		requiredPagesPerReadingDay:
+			remainingReadingDays > 0 ? Math.ceil(remainingPages / remainingReadingDays) : undefined,
+		recommendedBookTitle: bookTitle,
+		rationale: `Reading ${targetPagesPerDay} pages across ${activeDays.length} day${activeDays.length === 1 ? '' : 's'}/week for "${bookTitle}".`,
+		projectedWeeklyPages: targetPagesPerDay * activeDays.length,
+		activeDaysOfWeek: activeDays
+	};
+}
+
+export async function fetchActiveSchedules(userId = DEFAULT_USER_ID): Promise<WeeklyPlanPreview[]> {
 	const sql = getDb();
-	if (!sql) return mockGetWeeklyPlan();
+	if (!sql) {
+		const mock = mockGetWeeklyPlan();
+		return mock.scheduleId ? [mock] : [];
+	}
 
 	try {
-		const [sched] = await sql`
+		const rows = await sql`
 			SELECT
 				rs.scheduleid AS "scheduleId",
 				ub.userbookid AS "userBookId",
@@ -714,52 +779,86 @@ export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyP
 			  AND rs.status = 'active'
 			  AND ub.status IN ('reading', 'planned', 'paused')
 			ORDER BY rs.createdat DESC
+			LIMIT 10
+		`;
+
+		return await Promise.all(rows.map((row) => mapScheduleRowToWeeklyPlan(sql, row, userId)));
+	} catch (err) {
+		console.error('[kutubuku/db] Failed to fetch active schedules:', err);
+		return [];
+	}
+}
+
+export async function fetchBookSchedulePlan(
+	userBookId: string,
+	userId = DEFAULT_USER_ID
+): Promise<WeeklyPlanPreview | null> {
+	const sql = getDb();
+	if (!sql) return null;
+
+	const cleanUserBookId = userBookId.trim();
+	try {
+		const [sched] = await sql`
+			SELECT
+				rs.scheduleid AS "scheduleId",
+				ub.userbookid AS "userBookId",
+				b.bookid AS "bookId",
+				b.title AS "bookTitle",
+				rs.pagesperdaytarget AS "targetPagesPerDay",
+				GREATEST(b.pagecount - ub.currentpage, 0)::int AS "remainingPages",
+				(
+					SELECT COUNT(*)::int
+					FROM generate_series(
+						GREATEST(
+							(NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date + 1,
+							rs.startdate
+						)::timestamp,
+						rs.targetfinishdate::timestamp,
+						INTERVAL '1 day'
+					) AS d(read_date)
+					WHERE EXISTS (
+						SELECT 1
+						FROM schedule_reading_day srd
+						WHERE srd.scheduleid = rs.scheduleid
+						  AND srd.dayofweek = EXTRACT(ISODOW FROM d.read_date)
+					)
+					OR NOT EXISTS (
+						SELECT 1
+						FROM schedule_reading_day srd
+						WHERE srd.scheduleid = rs.scheduleid
+					)
+				) AS "remainingReadingDays",
+				(
+					SELECT COUNT(DISTINCT pl.logdate)::int
+					FROM progress_log pl
+					WHERE pl.userbookid = ub.userbookid
+					  AND pl.logdate BETWEEN
+						(NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date - 13
+						AND (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date
+				) AS "historyDays",
+				TO_CHAR(rs.targetfinishdate, 'YYYY-MM-DD') AS "targetFinishDate"
+			FROM reading_schedule rs
+			JOIN user_book ub ON ub.userbookid = rs.userbookid
+			JOIN app_user u ON u.userid = ub.userid
+			JOIN book b ON b.bookid = ub.bookid
+			WHERE ub.userid = ${userId}
+			  AND ub.userbookid = ${cleanUserBookId}
+			  AND rs.status = 'active'
+			ORDER BY rs.createdat DESC
 			LIMIT 1
 		`;
 
-		if (!sched) return defaultWeeklyPlan();
-
-		const scheduleId = String(sched.scheduleId).trim();
-		const userBookId = String(sched.userBookId).trim();
-		const [dayRows, pred] = await Promise.all([
-			sql`
-				SELECT dayofweek AS "dayOfWeek"
-				FROM schedule_reading_day
-				WHERE scheduleid = ${scheduleId}
-				ORDER BY dayofweek ASC
-			`,
-			fetchReadingPrediction(userBookId, userId)
-		]);
-
-		const activeDays =
-			dayRows.length > 0 ? dayRows.map((d) => Number(d.dayOfWeek)) : [1, 2, 3, 4, 5, 6, 7];
-		const targetPagesPerDay = Number(sched.targetPagesPerDay);
-		const remainingPages = pred?.remainingPages ?? Number(sched.remainingPages);
-		const remainingReadingDays = Number(sched.remainingReadingDays);
-
-		return {
-			scheduleId,
-			bookId: String(sched.bookId).trim(),
-			targetPagesPerDay,
-			estimatedPagesPerDay: pred?.avgPagesPerDay ?? undefined,
-			targetFinishDate: sched.targetFinishDate ?? undefined,
-			predictedFinishDate: pred?.predictedFinishDate ?? undefined,
-			historyDays: Number(sched.historyDays),
-			remainingPages,
-			remainingReadingDays,
-			requiredPagesPerReadingDay:
-				remainingReadingDays > 0
-					? Math.ceil(remainingPages / remainingReadingDays)
-					: undefined,
-			recommendedBookTitle: sched.bookTitle,
-			rationale: `Reading ${targetPagesPerDay} pages across ${activeDays.length} day${activeDays.length === 1 ? '' : 's'}/week for "${sched.bookTitle}".`,
-			projectedWeeklyPages: targetPagesPerDay * activeDays.length,
-			activeDaysOfWeek: activeDays
-		};
+		if (!sched) return null;
+		return await mapScheduleRowToWeeklyPlan(sql, sched, userId);
 	} catch (err) {
-		console.error('[kutubuku/db] Failed to fetch weekly plan:', err);
-		return defaultWeeklyPlan();
+		console.error('[kutubuku/db] Failed to fetch book schedule plan:', err);
+		return null;
 	}
+}
+
+export async function fetchWeeklyPlan(userId = DEFAULT_USER_ID): Promise<WeeklyPlanPreview> {
+	const schedules = await fetchActiveSchedules(userId);
+	return schedules[0] ?? defaultWeeklyPlan();
 }
 
 export async function fetchScheduleDays(userId = DEFAULT_USER_ID): Promise<ScheduleDayItem[]> {
@@ -781,41 +880,45 @@ export async function fetchScheduleDays(userId = DEFAULT_USER_ID): Promise<Sched
 			  AND sd.scheduleddate < (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date
 		`;
 
-		// Scope strictly to the user's primary active schedule so multiple books never mix
+		// Fetch scheduled days across all active book schedules in a calendar window (-60d .. +90d)
 		const rows = await sql`
-			WITH primary_sched AS (
-				SELECT
-					rs.scheduleid,
-					b.title AS book_title,
-					(NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date AS user_today
-				FROM reading_schedule rs
-				JOIN user_book ub ON ub.userbookid = rs.userbookid
-				JOIN app_user u ON u.userid = ub.userid
-				JOIN book b ON b.bookid = ub.bookid
-				WHERE ub.userid = ${userId}
-				  AND rs.status = 'active'
-				  AND ub.status IN ('reading', 'planned', 'paused')
-				ORDER BY rs.createdat DESC
-				LIMIT 1
+			WITH today_ref AS (
+				SELECT COALESCE(
+					(
+						SELECT (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date
+						FROM app_user u
+						WHERE u.userid = ${userId}
+						LIMIT 1
+					),
+					(NOW() AT TIME ZONE 'Asia/Jakarta')::date
+				) AS user_today
 			)
 			SELECT
 				sd.scheduledayid AS "scheduleDayId",
 				sd.scheduleid AS "scheduleId",
+				b.bookid AS "bookId",
 				TO_CHAR(sd.scheduleddate, 'YYYY-MM-DD') AS "scheduledDate",
 				EXTRACT(DOW FROM sd.scheduleddate)::int AS "dow",
-				ps.book_title AS "bookTitle",
+				b.title AS "bookTitle",
 				sd.targetpages AS "targetPages",
 				sd.status
 			FROM schedule_day sd
-			JOIN primary_sched ps ON ps.scheduleid = sd.scheduleid
-			WHERE sd.scheduleddate >= ps.user_today - 7
-			ORDER BY sd.scheduleddate ASC
-			LIMIT 14
+			JOIN reading_schedule rs ON rs.scheduleid = sd.scheduleid
+			JOIN user_book ub ON ub.userbookid = rs.userbookid
+			JOIN book b ON b.bookid = ub.bookid
+			CROSS JOIN today_ref tr
+			WHERE ub.userid = ${userId}
+			  AND rs.status = 'active'
+			  AND ub.status IN ('reading', 'planned', 'paused')
+			  AND sd.scheduleddate BETWEEN tr.user_today - 60 AND tr.user_today + 120
+			ORDER BY sd.scheduleddate ASC, b.title ASC
+			LIMIT 400
 		`;
 
 		return rows.map((r) => ({
 			scheduleDayId: String(r.scheduleDayId).trim(),
 			scheduleId: String(r.scheduleId).trim(),
+			bookId: String(r.bookId).trim(),
 			scheduledDate: r.scheduledDate,
 			dayName: DAY_NAMES[Number(r.dow)] ?? 'Day',
 			bookTitle: r.bookTitle,
@@ -824,6 +927,61 @@ export async function fetchScheduleDays(userId = DEFAULT_USER_ID): Promise<Sched
 		}));
 	} catch (err) {
 		console.error('[kutubuku/db] Failed to fetch schedule days:', err);
+		return [];
+	}
+}
+
+export async function fetchCalendarSessions(userId = DEFAULT_USER_ID): Promise<CalendarSessionItem[]> {
+	const sql = getDb();
+	if (!sql) return [];
+
+	try {
+		const rows = await sql`
+			WITH today_ref AS (
+				SELECT COALESCE(
+					(
+						SELECT (NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date
+						FROM app_user u
+						WHERE u.userid = ${userId}
+						LIMIT 1
+					),
+					(NOW() AT TIME ZONE 'Asia/Jakarta')::date
+				) AS user_today
+			)
+			SELECT
+				pl.progresslogid AS "id",
+				ub.bookid AS "bookId",
+				b.title AS "bookTitle",
+				pl.startpage AS "startPage",
+				pl.pagesread AS "pagesRead",
+				pl.currentpage AS "currentPage",
+				pl.minutesread AS "minutesRead",
+				pl.note AS "notes",
+				TO_CHAR(pl.logdate, 'YYYY-MM-DD') AS "loggedAt"
+			FROM progress_log pl
+			JOIN user_book ub ON ub.userbookid = pl.userbookid
+			JOIN book b ON b.bookid = ub.bookid
+			CROSS JOIN today_ref tr
+			WHERE ub.userid = ${userId}
+			  AND pl.logdate >= tr.user_today - 60
+			ORDER BY pl.logdate DESC, pl.createdat DESC
+			LIMIT 150
+		`;
+
+		return rows.map((r) => ({
+			id: String(r.id).trim(),
+			bookId: String(r.bookId).trim(),
+			bookTitle: String(r.bookTitle),
+			startPage: Number(r.startPage),
+			pagesRead: Number(r.pagesRead),
+			currentPage: Number(r.currentPage),
+			minutesRead: r.minutesRead ? Number(r.minutesRead) : null,
+			notes: r.notes ?? null,
+			xpEarned: 10 + Number(r.pagesRead),
+			loggedAt: String(r.loggedAt)
+		}));
+	} catch (err) {
+		console.error('[kutubuku/db] Failed to fetch calendar sessions:', err);
 		return [];
 	}
 }
@@ -1368,6 +1526,31 @@ export async function removeBookFromShelf(bookId: string, userId = DEFAULT_USER_
 	`;
 }
 
+async function syncActiveSchedulePrediction(userBookId: string, userId: string): Promise<void> {
+	const sql = getDb();
+	if (!sql) return;
+
+	try {
+		const pred = await fetchReadingPrediction(userBookId, userId);
+		const avgPages =
+			pred?.avgPagesPerDay != null
+				? Math.min(9999.99, Math.max(0, Number(pred.avgPagesPerDay)))
+				: null;
+		const predDate = pred?.predictedFinishDate ?? null;
+
+		await sql`
+			UPDATE reading_schedule
+			SET
+				estimatedpagesperday = ${avgPages},
+				predictedfinishdate = ${predDate}::date
+			WHERE userbookid = ${userBookId.trim()}
+			  AND status = 'active'
+		`;
+	} catch (err) {
+		console.warn('[kutubuku/db] Skipped active schedule prediction sync:', err);
+	}
+}
+
 export async function createReadingSchedule(
 	input: GenerateScheduleInput,
 	userId = DEFAULT_USER_ID
@@ -1383,7 +1566,7 @@ export async function createReadingSchedule(
 
 	const cleanTargetId = String(input.bookId ?? '').trim();
 
-	return await sql.begin(async (rawTx) => {
+	const created = await sql.begin(async (rawTx) => {
 		const tx = rawTx as unknown as SqlClient;
 
 		const [ub] = await tx`
@@ -1426,9 +1609,8 @@ export async function createReadingSchedule(
 
 		const sessionsNeeded = Math.ceil(remainingPages / targetPages);
 
+		// Start from today in the user's local timezone so immediate reading days appear on the calendar
 		const cursor = new Date(`${ub.todayStr}T00:00:00Z`);
-		// Start the reading schedule from tomorrow in the user's local timezone
-		cursor.setUTCDate(cursor.getUTCDate() + 1);
 		const upcomingDates: string[] = [];
 		let matchedCount = 0;
 		let finishDateStr = String(ub.todayStr);
@@ -1437,7 +1619,7 @@ export async function createReadingSchedule(
 			const isoDay = cursor.getUTCDay() === 0 ? 7 : cursor.getUTCDay();
 			if (activeDays.includes(isoDay)) {
 				const isoDate = cursor.toISOString().split('T')[0];
-				if (upcomingDates.length < 7) {
+				if (upcomingDates.length < 90) {
 					upcomingDates.push(isoDate);
 				}
 				matchedCount++;
@@ -1464,7 +1646,7 @@ export async function createReadingSchedule(
 			)
 			VALUES (
 				${scheduleId}, ${userBookId}, ${upcomingDates[0]}, ${finishDateStr},
-				${targetPages}, ${targetPages}, ${finishDateStr}, 'active'
+				${targetPages}, NULL, NULL, 'active'
 			)
 		`;
 
@@ -1490,12 +1672,22 @@ export async function createReadingSchedule(
 		}
 
 		return {
+			userBookId,
 			scheduleId,
 			targetFinishDate: finishDateStr,
 			scheduledDays: upcomingDates.length,
 			rationale: input.rationale
 		};
 	});
+
+	await syncActiveSchedulePrediction(created.userBookId, userId);
+
+	return {
+		scheduleId: created.scheduleId,
+		targetFinishDate: created.targetFinishDate,
+		scheduledDays: created.scheduledDays,
+		rationale: created.rationale
+	};
 }
 
 export async function updateScheduleDayStatus(
@@ -1538,9 +1730,10 @@ export async function createReadingSession(
 	const requestedPages = Math.round(Number(input.pagesRead));
 	const minutesRead =
 		input.minutesRead == null ? null : Math.round(Number(input.minutesRead));
+	const trimmedNote = String(input.notes ?? '').trim().slice(0, 2000);
 
-	if (!Number.isSafeInteger(requestedPages) || requestedPages <= 0 || requestedPages > 50_000) {
-		throw new AppError('Jumlah halaman tidak valid.');
+	if (!Number.isSafeInteger(requestedPages) || requestedPages <= 0 || requestedPages > 600) {
+		throw new AppError('Jumlah halaman per sesi harus antara 1 hingga 600.');
 	}
 
 	if (
@@ -1550,7 +1743,35 @@ export async function createReadingSession(
 		throw new AppError('Durasi membaca tidak valid (maksimal 24 jam per sesi).');
 	}
 
-	const dailyGoal = await fetchDailyGoal(userId);
+	// Anti-spam reading speed & takeaway verification
+	if (requestedPages >= 50 && minutesRead === null) {
+		throw new AppError('Untuk sesi 50 halaman atau lebih, sertakan durasi membacamu.');
+	}
+
+	if (minutesRead !== null && requestedPages > 10 && requestedPages / minutesRead > 5) {
+		throw new AppError(
+			'Kecepatan baca terlihat tidak wajar (> 5 halaman/menit). Periksa kembali jumlah halaman atau durasi membacamu.'
+		);
+	}
+
+	const noteWords = trimmedNote
+		.split(/\s+/)
+		.filter((w) => /[A-Za-z0-9\u00C0-\u024F]/.test(w));
+	if (trimmedNote.length < 15 || noteWords.length < 3) {
+		throw new AppError(
+			'Tulis ringkasan atau kutipan singkat minimal 15 karakter (min. 3 kata) dari bagian yang baru kamu baca.'
+		);
+	}
+	if (/(.)\1{5,}/.test(trimmedNote)) {
+		throw new AppError(
+			'Catatan bacaan terlihat berulang tidak wajar. Tulis poin nyata dari bacaanmu hari ini.'
+		);
+	}
+
+	const [dailyGoal, prevStats] = await Promise.all([
+		fetchDailyGoal(userId),
+		fetchUserStats(userId)
+	]);
 
 	const saved = await sql.begin(async (rawTx) => {
 		const tx = rawTx as unknown as SqlClient;
@@ -1569,6 +1790,7 @@ export async function createReadingSession(
 				ub.status AS "status",
 				b.pagecount AS "pageCount",
 				u.maxconcurrentbooks AS "maxConcurrentBooks",
+				TO_CHAR(u.lastactivitydate, 'YYYY-MM-DD') AS "prevLastActivity",
 				TO_CHAR((NOW() AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'Asia/Jakarta'))::date, 'YYYY-MM-DD') AS "userToday"
 			FROM user_book ub
 			JOIN book b ON b.bookid = ub.bookid
@@ -1587,6 +1809,7 @@ export async function createReadingSession(
 		}
 
 		const userToday = String(ub.userToday);
+		const streakExtended = String(ub.prevLastActivity ?? '') !== userToday;
 		const startPage = Number(ub.currentPage);
 		const remainingPages = Number(ub.pageCount) - startPage;
 
@@ -1643,7 +1866,7 @@ export async function createReadingSession(
 				${pagesRead},
 				${currentPage},
 				${minutesRead},
-				${input.notes ?? null}
+				${trimmedNote}
 			)
 			RETURNING
 				TO_CHAR(logdate, 'YYYY-MM-DD') AS "loggedAt",
@@ -1718,7 +1941,7 @@ export async function createReadingSession(
 		}
 
 		// Evaluate & award any newly earned achievement badges
-		await evaluateAndAwardBadgesTx(tx, userId);
+		const newlyUnlockedBadges = await evaluateAndAwardBadgesTx(tx, userId);
 
 		return {
 			plId,
@@ -1726,13 +1949,20 @@ export async function createReadingSession(
 			pagesRead,
 			currentPage,
 			newStatus,
+			streakExtended,
+			newlyUnlockedBadges,
 			loggedAt: String(log.loggedAt),
 			createdAt: new Date(log.createdAt).toISOString()
 		};
 	});
 
-	// Retrieve updated user statistics
-	const stats = await fetchUserStats(userId);
+	// Sync live prediction into reading_schedule and retrieve updated user statistics
+	const [stats] = await Promise.all([
+		fetchUserStats(userId),
+		saved.newStatus !== 'finished'
+			? syncActiveSchedulePrediction(userBookId, userId)
+			: Promise.resolve()
+	]);
 	const xpEarned = 10 + saved.pagesRead;
 
 	return {
@@ -1743,15 +1973,17 @@ export async function createReadingSession(
 			pagesRead: saved.pagesRead,
 			currentPage: saved.currentPage,
 			minutesRead,
-			notes: input.notes ?? null,
+			notes: trimmedNote,
 			xpEarned,
 			loggedAt: saved.loggedAt,
 			createdAt: saved.createdAt
 		},
 		xpEarned,
 		newStreak: stats.streakDays,
+		streakExtended: saved.streakExtended,
 		totalXp: stats.totalXp,
 		currentLevel: stats.currentLevel,
+		previousLevel: prevStats.currentLevel,
 		bookUpdated: {
 			...book,
 			currentPage: saved.currentPage,
@@ -1760,6 +1992,7 @@ export async function createReadingSession(
 		},
 		isGoalNewlyMet:
 			stats.todayPagesRead >= dailyGoal.targetPages &&
-			stats.todayPagesRead - saved.pagesRead < dailyGoal.targetPages
+			stats.todayPagesRead - saved.pagesRead < dailyGoal.targetPages,
+		newlyUnlockedBadges: saved.newlyUnlockedBadges
 	};
 }

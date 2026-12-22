@@ -1,10 +1,12 @@
 import { fetchGenreNames } from '$lib/server/catalog';
 import { getDb } from '$lib/server/db';
 import {
+	fetchBadges,
 	fetchBooks,
 	fetchDailyGoal,
 	fetchRecentSessions,
 	fetchUserStats,
+	fetchWeekDays,
 	fetchWeeklyPlan
 } from '$lib/server/repository';
 import type { LayoutServerLoad } from './$types';
@@ -42,6 +44,8 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 			weeklyPlan: null,
 			recentSessions: [],
 			books: [],
+			weekDays: [],
+			badges: [],
 			genres,
 			adminPendingCount,
 			adminDefaultTab
@@ -49,12 +53,14 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 	}
 
 	const userId = locals.user.userId;
-	const [stats, dailyGoal, weeklyPlan, recentSessions, books] = await Promise.all([
+	const [stats, dailyGoal, weeklyPlan, recentSessions, books, weekDays, badges] = await Promise.all([
 		fetchUserStats(userId),
 		fetchDailyGoal(userId),
 		fetchWeeklyPlan(userId),
 		fetchRecentSessions(5, userId),
-		fetchBooks(userId)
+		fetchBooks(userId),
+		fetchWeekDays(userId),
+		fetchBadges(userId)
 	]);
 
 	return {
@@ -65,6 +71,8 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 		weeklyPlan,
 		recentSessions,
 		books,
+		weekDays,
+		badges,
 		genres,
 		adminPendingCount: 0,
 		adminDefaultTab

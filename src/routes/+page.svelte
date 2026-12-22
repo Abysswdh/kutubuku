@@ -450,9 +450,9 @@
 					{/if}
 				</div>
 			{:else}
-				<div class="space-y-3">
+				<div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
 					{#each filteredBooks as book (book.id)}
-						<BookCard {book} showLogButton={book.status === 'reading'} />
+						<BookCard {book} variant="grid" showLogButton={book.status === 'reading'} />
 					{/each}
 				</div>
 			{/if}

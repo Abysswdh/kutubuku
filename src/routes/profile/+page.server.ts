@@ -11,16 +11,15 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 		redirect(303, '/auth?mode=login');
 	}
 	const userId = locals.user.userId;
-	const [layoutData, challenge, badges] = await Promise.all([
+	const [layoutData, challenge] = await Promise.all([
 		parent(),
-		fetchReadingChallenge(userId),
-		fetchBadges(userId)
+		fetchReadingChallenge(userId)
 	]);
 
 	return {
 		stats: layoutData.stats ?? (await fetchUserStats(userId)),
 		challenge,
-		badges,
+		badges: layoutData.badges.length > 0 ? layoutData.badges : await fetchBadges(userId),
 		books: layoutData.books,
 		recentSessions: layoutData.recentSessions
 	};

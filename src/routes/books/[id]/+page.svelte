@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
+	import { getStoredGeminiKey, verifyReadingTakeaway } from '$lib/ai/gemini';
 	import BookCover from '$lib/components/BookCover.svelte';
-	import ConfettiBurst from '$lib/components/ConfettiBurst.svelte';
+	import CelebrationModal from '$lib/components/CelebrationModal.svelte';
 	import GenreSelect from '$lib/components/GenreSelect.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Mascot from '$lib/components/Mascot.svelte';
@@ -11,7 +13,6 @@
 	import ReadingTimer from '$lib/components/ReadingTimer.svelte';
 	import type { BookStatus, DropReason } from '$lib/types';
 	import type { PageProps } from './$types';
-	import { fade, fly } from 'svelte/transition';
 
 	let { data }: PageProps = $props();
 
@@ -19,6 +20,38 @@
 	let genres = $derived<string[]>(page.data.genres ?? []);
 	let book = $derived(data.book);
 	let sessions = $derived(data.sessions);
+	let prediction = $derived(data.prediction);
+	let bookPlan = $derived(data.bookPlan);
+
+	let hasPredictionData = $derived(
+		Boolean(
+			prediction &&
+				(prediction.avgPagesPerDay !== null ||
+					prediction.pagesPerHour !== null ||
+					prediction.remainingPages === 0)
+		)
+	);
+
+	let scheduleDayDiff = $derived.by(() => {
+		if (!bookPlan?.targetFinishDate || !bookPlan?.predictedFinishDate) return null;
+		return Math.round(
+			(new Date(bookPlan.predictedFinishDate).getTime() -
+				new Date(bookPlan.targetFinishDate).getTime()) /
+				86400000
+		);
+	});
+
+	function formatLongDate(iso?: string | null): string {
+		if (!iso) return '—';
+		const d = new Date(`${iso}T00:00:00Z`);
+		if (Number.isNaN(d.getTime())) return iso;
+		return d.toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', {
+			day: 'numeric',
+			month: 'long',
+			year: 'numeric',
+			timeZone: 'UTC'
+		});
+	}
 
 	let pagesRead = $state(15);
 	let durationHours = $state<number | ''>(0);
@@ -27,7 +60,24 @@
 	let isSubmitting = $state(false);
 	let sessionError = $state<string | null>(null);
 
+	let geminiApiKey = $state('');
+	let isCheckingAiNote = $state(false);
+	let aiNoteResult = $state<{ coherent: boolean; feedback: string } | null>(null);
+
+	onMount(() => {
+		geminiApiKey = getStoredGeminiKey();
+	});
+
 	let remainingPages = $derived(Math.max(0, book.totalPages - book.currentPage));
+	let maxSessionPages = $derived(Math.min(remainingPages, 600));
+	let trimmedNote = $derived(notes.trim());
+	let noteWordCount = $derived(
+		trimmedNote ? trimmedNote.split(/\s+/).filter((w) => /[A-Za-z0-9\u00C0-\u024F]/.test(w)).length : 0
+	);
+	let noteHasSpamRepeat = $derived(/(.)\1{5,}/.test(trimmedNote));
+	let isNoteValid = $derived(
+		trimmedNote.length >= 15 && noteWordCount >= 3 && !noteHasSpamRepeat
+	);
 
 	let statusLabels = $derived<Record<BookStatus, string>>({
 		reading: t(lang, 'Sedang Dibaca', 'Reading'),
@@ -73,14 +123,18 @@
 	let showAllSessions = $state(false);
 	let displayedSessions = $derived(showAllSessions ? sessions : sessions.slice(0, 3));
 
-	let xpMessage = $state<{
+	let celebration = $state<{
 		xp: number;
-		streak: number;
 		pages: number;
+		streak: number;
+		streakExtended: boolean;
+		totalXp: number;
+		currentLevel: number;
+		previousLevel: number;
 		isGoalMet: boolean;
+		bookFinished: boolean;
+		newlyUnlockedBadges: { id: string; title: string; description: string }[];
 	} | null>(null);
-
-	let messageTimer: ReturnType<typeof setTimeout> | null = null;
 
 	let progressPercent = $derived(
 		book.totalPages <= 0 ? 0 : Math.round((book.currentPage / book.totalPages) * 100)
@@ -91,6 +145,51 @@
 		const m = Math.max(0, Math.floor(Number(durationMinutes) || 0));
 		return h * 60 + m;
 	});
+
+	let speedWarning = $derived.by(() => {
+		if (pagesRead >= 50 && computedTotalMinutes === 0) {
+			return t(
+				lang,
+				'Untuk sesi 50+ halaman, isi durasi membacamu ya.',
+				'For 50+ page sessions, please include your reading duration.'
+			);
+		}
+		if (computedTotalMinutes > 0 && pagesRead > 10 && pagesRead / computedTotalMinutes > 5) {
+			const ppm = (pagesRead / computedTotalMinutes).toFixed(1);
+			return t(
+				lang,
+				`Kecepatan baca terlalu tinggi (${ppm} hlm/menit). Cek lagi jumlah halaman atau durasimu.`,
+				`Reading speed looks unrealistic (${ppm} pages/min). Double-check pages or duration.`
+			);
+		}
+		return null;
+	});
+
+	let canSaveSession = $derived(
+		!isSubmitting && pagesRead >= 1 && pagesRead <= maxSessionPages && isNoteValid && !speedWarning
+	);
+
+	async function handleVerifyNoteWithAi() {
+		if (!geminiApiKey || !isNoteValid || isCheckingAiNote) return;
+		isCheckingAiNote = true;
+		aiNoteResult = null;
+		const endPage = Math.min(book.totalPages, book.currentPage + Math.max(1, pagesRead));
+		try {
+			const res = await verifyReadingTakeaway({
+				apiKey: geminiApiKey,
+				bookTitle: book.title,
+				bookAuthor: book.author,
+				startPage: book.currentPage + 1,
+				endPage,
+				pagesRead: Math.max(1, pagesRead),
+				note: trimmedNote,
+				lang
+			});
+			aiNoteResult = { coherent: res.coherent, feedback: res.feedback };
+		} finally {
+			isCheckingAiNote = false;
+		}
+	}
 
 	function formatMinutes(total: number): string {
 		const hrs = Math.floor(total / 60);
@@ -218,6 +317,24 @@
 	async function handleSaveSession(e: SubmitEvent) {
 		e.preventDefault();
 		if (pagesRead < 1 || remainingPages <= 0) return;
+		if (speedWarning) {
+			sessionError = speedWarning;
+			return;
+		}
+		if (!isNoteValid) {
+			sessionError = noteHasSpamRepeat
+				? t(
+						lang,
+						'Catatan bacaan terlihat berulang tidak wajar. Tulis poin nyata dari bacaanmu.',
+						'Your note looks repetitive. Write a real takeaway from what you read.'
+					)
+				: t(
+						lang,
+						'Tulis ringkasan atau kutipan singkat minimal 15 karakter (min. 3 kata) agar sesi valid.',
+						'Write a brief takeaway of at least 15 characters (3+ words) to validate your session.'
+					);
+			return;
+		}
 
 		isSubmitting = true;
 		sessionError = null;
@@ -231,7 +348,7 @@
 					bookId: book.id,
 					pagesRead: Number(pagesRead),
 					minutesRead: totalMins > 0 ? totalMins : undefined,
-					notes: notes.trim() || undefined
+					notes: trimmedNote
 				})
 			});
 			const json = await res.json();
@@ -243,19 +360,21 @@
 			const result = json.result;
 			await invalidateAll();
 
-			xpMessage = {
+			celebration = {
 				xp: result.xpEarned,
-				streak: result.newStreak,
 				pages: result.session.pagesRead,
-				isGoalMet: result.isGoalNewlyMet
+				streak: result.newStreak,
+				streakExtended: Boolean(result.streakExtended),
+				totalXp: result.totalXp,
+				currentLevel: result.currentLevel,
+				previousLevel: result.previousLevel ?? result.currentLevel,
+				isGoalMet: Boolean(result.isGoalNewlyMet),
+				bookFinished: result.bookUpdated?.status === 'completed',
+				newlyUnlockedBadges: result.newlyUnlockedBadges ?? []
 			};
 
 			notes = '';
-
-			if (messageTimer) clearTimeout(messageTimer);
-			messageTimer = setTimeout(() => {
-				xpMessage = null;
-			}, 4500);
+			aiNoteResult = null;
 		} catch {
 			sessionError = t(lang, 'Koneksi terputus. Coba lagi.', 'Network error. Please try again.');
 		} finally {
@@ -494,47 +613,24 @@
 		</form>
 	</header>
 
-	<!-- Reward XP Notification Toast with Kutu & Confetti -->
-	{#if xpMessage}
-		<div
-			in:fly={{ y: -10, duration: 280 }}
-			out:fade={{ duration: 150 }}
-			role="status"
-			aria-live="polite"
-			class="relative flex items-center justify-between rounded-2xl border-2 border-reward-muted bg-reward-subtle px-4 py-3 text-reward shadow-sm"
-		>
-			<div class="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
-				<ConfettiBurst active={true} />
-			</div>
-			<div class="relative flex items-center gap-3">
-				<Mascot
-					mood="cheering"
-					size="sm"
-					class="h-[74px] w-[74px]"
-					label={t(lang, 'Kutu merayakan XP', 'Kutu celebrating XP')}
-				/>
-				<div>
-					<p class="text-sm font-black text-reward-text">
-						+{xpMessage.xp} XP {t(lang, 'Didapat!', 'Earned!')}
-					</p>
-					<p class="text-xs font-semibold text-zinc-600">
-						{t(lang, `Tercatat ${xpMessage.pages} halaman · Streak ${xpMessage.streak} hari`, `Logged ${xpMessage.pages} pages · Streak at ${xpMessage.streak} days`)}
-						{#if xpMessage.isGoalMet}
-							<span class="font-extrabold text-reward-text">· {t(lang, 'Target harian tercapai!', 'Daily goal completed!')}</span>
-						{/if}
-					</p>
-				</div>
-			</div>
-
-			<button
-				type="button"
-				onclick={() => (xpMessage = null)}
-				class="relative flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-reward-text hover:opacity-70"
-				aria-label={t(lang, 'Tutup notifikasi', 'Dismiss notification')}
-			>
-				<Icon name="x" class="h-4 w-4" />
-			</button>
-		</div>
+	<!-- Celebratory Session Popup Modal -->
+	{#if celebration}
+		<CelebrationModal
+			open={true}
+			{lang}
+			xpEarned={celebration.xp}
+			pagesRead={celebration.pages}
+			newStreak={celebration.streak}
+			streakExtended={celebration.streakExtended}
+			totalXp={celebration.totalXp}
+			currentLevel={celebration.currentLevel}
+			previousLevel={celebration.previousLevel}
+			isGoalNewlyMet={celebration.isGoalMet}
+			bookFinished={celebration.bookFinished}
+			bookTitle={book.title}
+			newlyUnlockedBadges={celebration.newlyUnlockedBadges}
+			onClose={() => (celebration = null)}
+		/>
 	{/if}
 
 	<!-- Live Reading Stopwatch + Target Duration -->
@@ -609,7 +705,7 @@
 							id="pages-read"
 							type="number"
 							min="1"
-							max={remainingPages}
+							max={maxSessionPages}
 							bind:value={pagesRead}
 							required
 							class="h-11 w-full rounded-xl border-2 border-zinc-200 bg-white px-3 text-center text-lg font-extrabold text-zinc-900 focus:border-accent focus:outline-hidden"
@@ -718,26 +814,110 @@
 						</button>
 					{/each}
 				</div>
+
+				{#if speedWarning}
+					<div class="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-800">
+						<Icon name="alert-triangle" class="h-3.5 w-3.5 shrink-0 text-amber-600" />
+						<span>{speedWarning}</span>
+					</div>
+				{/if}
 			</div>
 
-			<div>
-				<label for="session-notes" class="block text-xs font-extrabold text-zinc-700">
-					{t(lang, 'Catatan & Kutipan', 'Notes & Takeaways')}
-					<span class="font-normal text-zinc-400">({t(lang, 'opsional', 'optional')})</span>
-				</label>
+			<div class="space-y-2">
+				<div class="flex flex-wrap items-center justify-between gap-1.5">
+					<label for="session-notes" class="block text-xs font-extrabold text-zinc-700">
+						{t(lang, 'Ringkasan / Kutipan Bacaan', 'Reading Takeaway / Quote')}
+						<span class="text-red-500">*</span>
+					</label>
+					<span
+						class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-extrabold {isNoteValid
+							? 'bg-emerald-100 text-emerald-700'
+							: 'bg-zinc-100 text-zinc-500'}"
+					>
+						{#if isNoteValid}
+							<Icon name="check" class="h-3 w-3" strokeWidth={2.8} />
+							<span>{t(lang, 'Tervalidasi', 'Validated')}</span>
+						{:else}
+							<span>{trimmedNote.length}/15 {t(lang, 'karakter · min. 3 kata', 'chars · 3+ words')}</span>
+						{/if}
+					</span>
+				</div>
+
 				<textarea
 					id="session-notes"
-					rows="2"
-					placeholder={t(lang, 'Poin penting atau kutipan yang berkesan?', 'What stood out or what quote resonated?')}
+					rows="3"
+					required
+					minlength="15"
+					maxlength="2000"
+					placeholder={t(
+						lang,
+						`Tulis 1 poin menarik atau kutipan dari hlm. ${book.currentPage + 1}–${Math.min(book.totalPages, book.currentPage + Math.max(1, pagesRead))} untuk memvalidasi sesimu...`,
+						`Share 1 takeaway or quote from pages ${book.currentPage + 1}–${Math.min(book.totalPages, book.currentPage + Math.max(1, pagesRead))} to verify your session...`
+					)}
 					bind:value={notes}
-					class="mt-1.5 w-full resize-none rounded-xl border-2 border-zinc-200 bg-zinc-50 p-3 text-xs font-medium text-zinc-900 placeholder:text-zinc-400 focus:border-accent focus:bg-white focus:outline-hidden"
+					oninput={() => {
+						aiNoteResult = null;
+					}}
+					class="w-full resize-none rounded-xl border-2 bg-zinc-50 p-3 text-xs font-medium text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-hidden {noteHasSpamRepeat
+						? 'border-amber-300 focus:border-amber-500'
+						: 'border-zinc-200 focus:border-accent'}"
 				></textarea>
+
+				{#if noteHasSpamRepeat}
+					<p class="text-[11px] font-bold text-amber-700">
+						{t(lang, 'Hindari huruf berulang. Tulis ringkasan nyata dari bacaanmu.', 'Avoid repeated characters. Write a real takeaway from what you read.')}
+					</p>
+				{/if}
+
+				{#if geminiApiKey}
+					<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+						<span class="text-[11px] font-semibold text-zinc-400">
+							{t(lang, 'Kutu AI aktif (opsional)', 'Kutu AI connected (optional)')}
+						</span>
+						<button
+							type="button"
+							disabled={!isNoteValid || isCheckingAiNote}
+							onclick={handleVerifyNoteWithAi}
+							class="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-extrabold text-teal-800 transition hover:bg-teal-100 disabled:opacity-45"
+						>
+							<Icon name="star" class="h-3 w-3" />
+							<span>
+								{isCheckingAiNote
+									? t(lang, 'Kutu AI memeriksa...', 'Kutu AI reviewing...')
+									: t(lang, 'Minta Tanggapan Kutu AI', 'Ask Kutu AI Feedback')}
+							</span>
+						</button>
+					</div>
+
+					{#if aiNoteResult}
+						<div
+							class="flex items-start gap-2.5 rounded-2xl border p-3 text-xs {aiNoteResult.coherent
+								? 'border-teal-200 bg-teal-50/70 text-teal-900'
+								: 'border-amber-200 bg-amber-50/80 text-amber-900'}"
+						>
+							<Mascot
+								mood={aiNoteResult.coherent ? 'excited' : 'thinking'}
+								size="sm"
+								class="w-12 shrink-0"
+								label="Kutu AI"
+							/>
+							<div class="min-w-0 flex-1 space-y-0.5">
+								<p class="text-[10px] font-extrabold tracking-wider uppercase opacity-75">
+									{aiNoteResult.coherent
+										? t(lang, 'Tanggapan Kutu AI', 'Kutu AI Reflection')
+										: t(lang, 'Saran Kutu AI', 'Kutu AI Nudge')}
+								</p>
+								<p class="font-semibold leading-relaxed">{aiNoteResult.feedback}</p>
+							</div>
+						</div>
+					{/if}
+				{/if}
 			</div>
 
 			<button
 				type="submit"
-				disabled={isSubmitting}
-				class="btn-tactile flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-teal-900 bg-accent px-5 py-3 text-sm font-extrabold text-white shadow-xs hover:bg-accent-hover disabled:opacity-50"
+				disabled={!canSaveSession}
+				class="btn-tactile flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-teal-900 bg-accent px-5 py-3 text-sm font-extrabold text-white shadow-xs hover:bg-accent-hover disabled:opacity-45"
 			>
 				{#if isSubmitting}
 					<span class="text-xs">{t(lang, 'Menyimpan sesi...', 'Saving session...')}</span>
@@ -750,106 +930,246 @@
 		{/if}
 	</section>
 
-	<!-- Reading Prediction -->
-	<section class="rounded-3xl border border-teal-200/80 bg-white p-6 shadow-xs">
-		<div class="flex items-center gap-2.5">
-			<span class="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-				<Icon name="trending-up" class="h-4 w-4" />
-			</span>
-			<div>
-				<h2 class="text-base font-extrabold text-zinc-900">
-					{t(lang, 'Prediksi Membaca', 'Reading Prediction')}
-				</h2>
-				<p class="text-xs text-zinc-500">
-					{t(
-						lang,
-						'Estimasi berdasarkan histori membaca selama maksimal 14 hari terakhir.',
-						'Estimation based on up to 14 days of reading history.'
-					)}
-				</p>
-			</div>
-		</div>
-
-		{#if data.prediction}
-			{@const prediction = data.prediction}
-
-			<div class="mt-4 grid grid-cols-2 gap-3">
-				<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5">
-					<p class="text-[11px] font-bold text-zinc-500">{t(lang, 'Sisa Halaman', 'Remaining Pages')}</p>
-					<p class="mt-1 text-xl font-black text-teal-700">{prediction.remainingPages}</p>
-					<p class="text-[11px] font-medium text-zinc-400">{t(lang, 'halaman', 'pages')}</p>
-				</div>
-
-				<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5">
-					<p class="text-[11px] font-bold text-zinc-500">{t(lang, 'Rata-rata Membaca', 'Reading Pace')}</p>
-					<p class="mt-1 text-xl font-black text-teal-700">{prediction.avgPagesPerDay?.toFixed(1) ?? '—'}</p>
-					<p class="text-[11px] font-medium text-zinc-400">{t(lang, 'halaman/hari', 'pages/day')}</p>
-				</div>
-
-				<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5">
-					<p class="text-[11px] font-bold text-zinc-500">{t(lang, 'Kecepatan Membaca', 'Reading Speed')}</p>
-					<p class="mt-1 text-xl font-black text-teal-700">{prediction.pagesPerHour?.toFixed(1) ?? '—'}</p>
-					<p class="text-[11px] font-medium text-zinc-400">{t(lang, 'halaman/jam', 'pages/hour')}</p>
-				</div>
-
-				<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5">
-					<p class="text-[11px] font-bold text-zinc-500">{t(lang, 'Sisa Waktu Membaca', 'Remaining Time')}</p>
-					<p class="mt-1 text-xl font-black text-teal-700">
-						{#if prediction.remainingMinutes !== null}
-							{formatMinutes(prediction.remainingMinutes)}
-						{:else}
-							—
-						{/if}
-					</p>
-					<p class="text-[11px] font-medium text-zinc-400">{t(lang, 'waktu efektif', 'effective reading time')}</p>
-				</div>
-			</div>
-
-			<div class="mt-4 rounded-2xl border border-teal-100 bg-teal-50/80 p-4">
-				<p class="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-800">
-					<Icon name="calendar" class="h-3.5 w-3.5" />
-					<span>{t(lang, 'Prediksi Tanggal Selesai', 'Predicted Finish Date')}</span>
-				</p>
-
-				{#if prediction.remainingPages === 0}
-					<p class="mt-1 text-lg font-black text-teal-900">
-						{t(lang, 'Buku sudah selesai!', 'Book completed!')}
-					</p>
-				{:else if prediction.predictedFinishDate}
-					<p class="mt-1 text-xl font-black text-teal-900">
-						{new Date(prediction.predictedFinishDate + 'T00:00:00Z').toLocaleDateString(
-							lang === 'id' ? 'id-ID' : 'en-US',
-							{
-								day: 'numeric',
-								month: 'long',
-								year: 'numeric',
-								timeZone: 'UTC'
-							}
+	<!-- Unified Per-Book Forecast, Target Comparison & Kutu Recommendation -->
+	<section class="rounded-3xl border border-teal-200/80 bg-white p-6 shadow-xs space-y-4">
+		<div class="flex items-start justify-between gap-2">
+			<div class="flex items-center gap-2.5">
+				<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+					<Icon name="trending-up" class="h-4 w-4" />
+				</span>
+				<div>
+					<h2 class="text-base font-extrabold text-zinc-900">
+						{t(lang, 'Prediksi & Target Baca', 'Reading Forecast & Target')}
+					</h2>
+					<p class="text-xs text-zinc-500">
+						{t(
+							lang,
+							'Perbandingan jadwal target dengan kecepatan baca aktualmu.',
+							'Compares your planned target with your actual reading pace.'
 						)}
 					</p>
-					<p class="mt-1 text-xs font-medium text-teal-700">
+				</div>
+			</div>
+
+			<a
+				href="/planner"
+				class="inline-flex shrink-0 items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-extrabold text-zinc-600 transition hover:border-accent hover:text-accent"
+			>
+				<Icon name="sliders" class="h-3 w-3" />
+				<span>{bookPlan ? t(lang, 'Ubah Jadwal', 'Edit Schedule') : t(lang, 'Atur Jadwal', 'Set Schedule')}</span>
+			</a>
+		</div>
+
+		{#if remainingPages === 0}
+			<div class="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4">
+				<p class="inline-flex items-center gap-1.5 text-sm font-black text-emerald-900">
+					<Icon name="check-circle" class="h-4 w-4 text-emerald-600" />
+					<span>{t(lang, 'Buku sudah selesai dibaca!', 'Book completed!')}</span>
+				</p>
+				{#if prediction?.pagesPerHour}
+					<p class="mt-1 text-xs font-semibold text-emerald-700">
+						{t(
+							lang,
+							`Rata-rata kecepatan bacamu: ${prediction.pagesPerHour.toFixed(1)} halaman/jam.`,
+							`Your average reading speed: ${prediction.pagesPerHour.toFixed(1)} pages/hour.`
+						)}
+					</p>
+				{/if}
+			</div>
+		{:else if !hasPredictionData}
+			<!-- Compact Zero-Log State (No Empty Dash Boxes) -->
+			{#if bookPlan}
+				<div class="rounded-2xl border border-zinc-200/80 bg-zinc-50/80 p-4 space-y-2">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="text-[11px] font-extrabold tracking-wider text-zinc-400 uppercase">
+							{t(lang, 'Target Jadwal Aktif', 'Active Schedule Target')}
+						</span>
+						<span class="rounded-md bg-accent-subtle px-2 py-0.5 text-[11px] font-extrabold text-accent-text">
+							{bookPlan.targetPagesPerDay} {t(lang, 'hlm/sesi', 'pg/session')} · {bookPlan.activeDaysOfWeek?.length ?? 7} {t(lang, 'hari/mgg', 'd/wk')}
+						</span>
+					</div>
+					<div class="flex flex-wrap items-baseline justify-between gap-2">
+						<p class="text-base font-black text-zinc-900">
+							{formatLongDate(bookPlan.targetFinishDate)}
+						</p>
+						<span class="text-xs font-semibold text-zinc-500">
+							{remainingPages} {t(lang, 'hlm tersisa', 'pg left')}
+						</span>
+					</div>
+					<p class="border-t border-zinc-200/70 pt-2 text-xs font-medium text-zinc-500">
+						{t(
+							lang,
+							'Catat sesi baca pertamamu di atas untuk mengaktifkan prediksi selesai, kecepatan baca, dan rekomendasi Kutu.',
+							'Log your first reading session above to unlock finish-date prediction, reading speed, and Kutu recommendations.'
+						)}
+					</p>
+				</div>
+			{:else}
+				<div class="rounded-2xl border border-dashed border-zinc-200 bg-zinc-50/70 p-4 text-xs font-medium text-zinc-500 leading-relaxed">
+					{t(
+						lang,
+						'Catat sesi baca pertamamu di atas (atau atur jadwal di halaman Jadwal) untuk melihat prediksi tanggal selesai dan rekomendasi baca.',
+						'Log your first reading session above (or set a schedule in Planner) to see your finish-date forecast and recommendations.'
+					)}
+				</div>
+			{/if}
+		{:else}
+			<!-- Active Forecast & Schedule Comparison -->
+			{#if bookPlan}
+				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+					<div class="rounded-2xl border border-zinc-200/80 bg-zinc-50 p-3.5">
+						<p class="text-[11px] font-extrabold text-zinc-400 uppercase">
+							{t(lang, 'Target Selesai', 'Target Finish')}
+						</p>
+						<p class="mt-1 text-base font-black text-zinc-900">
+							{formatLongDate(bookPlan.targetFinishDate)}
+						</p>
+						<p class="mt-0.5 text-[11px] font-semibold text-zinc-500">
+							{bookPlan.targetPagesPerDay} {t(lang, 'hlm/sesi', 'pg/session')} · {bookPlan.activeDaysOfWeek?.length ?? 7} {t(lang, 'hari/minggu', 'days/week')}
+						</p>
+					</div>
+
+					<div class="rounded-2xl border border-teal-200/80 bg-teal-50/80 p-3.5">
+						<p class="text-[11px] font-extrabold text-teal-600 uppercase">
+							{t(lang, 'Prediksi Selesai', 'Predicted Finish')}
+						</p>
+						<p class="mt-1 text-base font-black text-teal-900">
+							{formatLongDate(bookPlan.predictedFinishDate)}
+						</p>
+						<p class="mt-0.5 text-[11px] font-semibold text-teal-700">
+							{prediction?.estimatedDays != null
+								? t(lang, `~${prediction.estimatedDays} hari lagi berdasarkan pace aktual`, `~${prediction.estimatedDays} days left at current pace`)
+								: t(lang, 'Berdasarkan histori 14 hari terakhir', 'Based on recent 14-day history')}
+						</p>
+					</div>
+				</div>
+
+				<!-- Temporary Estimation Progress (< 7 active reading days) -->
+				{#if bookPlan.historyDays != null && bookPlan.historyDays > 0 && bookPlan.historyDays < 7}
+					<div class="rounded-2xl border border-amber-200 bg-amber-50/90 p-3.5 space-y-2">
+						<div class="flex items-center justify-between gap-2">
+							<p class="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-800">
+								<Icon name="info" class="h-3.5 w-3.5 shrink-0" />
+								<span>{t(lang, 'Estimasi Sementara', 'Temporary Estimation')}</span>
+							</p>
+							<span class="text-[11px] font-extrabold text-amber-700 tabular-nums">
+								{bookPlan.historyDays}/7 {t(lang, 'hari aktif', 'active days')}
+							</span>
+						</div>
+						<div class="h-1.5 overflow-hidden rounded-full bg-amber-200">
+							<div
+								class="h-full rounded-full bg-amber-500 transition-all"
+								style:width={`${Math.min((bookPlan.historyDays / 7) * 100, 100)}%`}
+							></div>
+						</div>
+						<p class="text-[11px] font-medium leading-relaxed text-amber-800/85">
+							{t(
+								lang,
+								'Catat lebih banyak hari membaca agar akurasi prediksi makin tepat.',
+								'Log more reading days to make this forecast more representative.'
+							)}
+						</p>
+					</div>
+				{/if}
+
+				<!-- Kutu Reading Recommendation -->
+				{#if scheduleDayDiff !== null}
+					<div class="rounded-2xl border border-teal-100 bg-teal-50/70 p-4 space-y-3">
+						<div class="flex items-center gap-3">
+							<Mascot
+								mood={scheduleDayDiff < 0 ? 'excited' : scheduleDayDiff === 0 ? 'cheering' : 'thinking'}
+								size="sm"
+								label={scheduleDayDiff <= 0 ? t(lang, 'Kutu senang', 'Kutu cheering') : t(lang, 'Kutu menyemangati', 'Kutu encouraging')}
+							/>
+							<div class="min-w-0">
+								{#if scheduleDayDiff < 0}
+									<p class="inline-flex items-center gap-1.5 text-sm font-extrabold text-teal-800">
+										<Icon name="check-circle" class="h-4 w-4 shrink-0 text-teal-600" />
+										<span>{t(lang, `${Math.abs(scheduleDayDiff)} hari lebih awal`, `${Math.abs(scheduleDayDiff)} days ahead of target`)}</span>
+									</p>
+								{:else if scheduleDayDiff > 0}
+									<p class="inline-flex items-center gap-1.5 text-sm font-extrabold text-amber-700">
+										<Icon name="alert-triangle" class="h-4 w-4 shrink-0 text-amber-600" />
+										<span>{t(lang, `Diperkirakan terlambat ${scheduleDayDiff} hari`, `Estimated ${scheduleDayDiff} days behind target`)}</span>
+									</p>
+								{:else}
+									<p class="inline-flex items-center gap-1.5 text-sm font-extrabold text-teal-800">
+										<Icon name="target" class="h-4 w-4 shrink-0 text-teal-600" />
+										<span>{t(lang, 'Prediksi sesuai target!', 'Right on target!')}</span>
+									</p>
+								{/if}
+								<p class="mt-0.5 text-xs font-semibold text-zinc-600 leading-relaxed">
+									{#if scheduleDayDiff < 0}
+										{t(lang, 'Ritme bacamu saat ini melampaui jadwal. Pertahankan konsistensinya!', 'Your current reading pace is ahead of schedule. Keep it up!')}
+									{:else if scheduleDayDiff === 0}
+										{t(lang, 'Pertahankan ritme bacamu agar tuntas tepat waktu.', 'Keep your steady pace to finish right on time.')}
+									{:else if bookPlan.requiredPagesPerReadingDay != null}
+										{t(
+											lang,
+											`Butuh minimal ${bookPlan.requiredPagesPerReadingDay} halaman di setiap sisa ${bookPlan.remainingReadingDays} hari terjadwal — atau perpanjang jadwal di halaman Jadwal.`,
+											`Read at least ${bookPlan.requiredPagesPerReadingDay} pages on each of the ${bookPlan.remainingReadingDays} remaining scheduled days — or extend your schedule in Planner.`
+										)}
+									{:else}
+										{t(
+											lang,
+											'Tidak ada hari terjadwal tersisa sebelum target selesai. Pertimbangkan perpanjang jadwalmu.',
+											'No scheduled reading days remain before your deadline. Consider adjusting your schedule.'
+										)}
+									{/if}
+								</p>
+							</div>
+						</div>
+					</div>
+				{/if}
+			{:else if prediction?.predictedFinishDate}
+				<div class="rounded-2xl border border-teal-100 bg-teal-50/80 p-4">
+					<p class="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-800">
+						<Icon name="calendar" class="h-3.5 w-3.5" />
+						<span>{t(lang, 'Prediksi Tanggal Selesai', 'Predicted Finish Date')}</span>
+					</p>
+					<p class="mt-1 text-xl font-black text-teal-900">
+						{formatLongDate(prediction.predictedFinishDate)}
+					</p>
+					<p class="mt-0.5 text-xs font-medium text-teal-700">
 						{t(
 							lang,
 							`Diperkirakan selesai dalam ${prediction.estimatedDays} hari.`,
 							`Estimated to finish in ${prediction.estimatedDays} days.`
 						)}
 					</p>
-				{:else}
-					<p class="mt-2 text-xs font-medium text-zinc-600">
-						{t(
-							lang,
-							'Prediksi belum tersedia. Catat sesi membaca dan pastikan buku berstatus sedang dibaca.',
-							'Prediction unavailable. Log reading sessions and make sure the book is currently being read.'
-						)}
-					</p>
-				{/if}
-			</div>
-		{:else}
-			<div class="mt-4 rounded-2xl bg-zinc-50 p-4">
-				<p class="text-xs font-medium text-zinc-500">
-					{t(lang, 'Data prediksi belum tersedia.', 'Prediction data is not available yet.')}
-				</p>
-			</div>
+				</div>
+			{/if}
+
+			<!-- 4-Metric Reading Pace Breakdown -->
+			{#if prediction}
+				<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+					<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3">
+						<p class="text-[10px] font-bold text-zinc-500 uppercase">{t(lang, 'Sisa', 'Remaining')}</p>
+						<p class="mt-1 text-lg font-black text-teal-700">{prediction.remainingPages}</p>
+						<p class="text-[10px] font-medium text-zinc-400">{t(lang, 'halaman', 'pages')}</p>
+					</div>
+
+					<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3">
+						<p class="text-[10px] font-bold text-zinc-500 uppercase">{t(lang, 'Rata-rata', 'Daily Pace')}</p>
+						<p class="mt-1 text-lg font-black text-teal-700">{prediction.avgPagesPerDay?.toFixed(1) ?? '—'}</p>
+						<p class="text-[10px] font-medium text-zinc-400">{t(lang, 'hlm/hari', 'pg/day')}</p>
+					</div>
+
+					<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3">
+						<p class="text-[10px] font-bold text-zinc-500 uppercase">{t(lang, 'Kecepatan', 'Speed')}</p>
+						<p class="mt-1 text-lg font-black text-teal-700">{prediction.pagesPerHour?.toFixed(1) ?? '—'}</p>
+						<p class="text-[10px] font-medium text-zinc-400">{t(lang, 'hlm/jam', 'pg/hr')}</p>
+					</div>
+
+					<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3">
+						<p class="text-[10px] font-bold text-zinc-500 uppercase">{t(lang, 'Sisa Waktu', 'Time Left')}</p>
+						<p class="mt-1 text-lg font-black text-teal-700">
+							{prediction.remainingMinutes !== null ? formatMinutes(prediction.remainingMinutes) : '—'}
+						</p>
+						<p class="text-[10px] font-medium text-zinc-400">{t(lang, 'waktu baca', 'read time')}</p>
+					</div>
+				</div>
+			{/if}
 		{/if}
 	</section>
 

@@ -118,11 +118,28 @@ export interface ReadingChallenge {
 export interface ScheduleDayItem {
 	scheduleDayId: string; // e.g. SD00000001
 	scheduleId: string; // e.g. RS00000001
+	bookId?: string; // e.g. BK00000001
 	scheduledDate: string; // YYYY-MM-DD
 	dayName: string;
 	bookTitle: string;
 	targetPages: number;
 	status: 'pending' | 'completed' | 'missed';
+}
+
+/**
+ * Logged reading session entry displayed on the planner calendar agenda.
+ */
+export interface CalendarSessionItem {
+	id: string;
+	bookId: string;
+	bookTitle: string;
+	startPage: number;
+	pagesRead: number;
+	currentPage: number;
+	minutesRead: number | null;
+	notes: string | null;
+	xpEarned: number;
+	loggedAt: string; // YYYY-MM-DD
 }
 
 /**
@@ -203,8 +220,11 @@ export interface LogSessionResult {
 	session: ReadingSession;
 	xpEarned: number;
 	newStreak: number;
+	streakExtended?: boolean;
 	totalXp: number;
 	currentLevel: number;
+	previousLevel?: number;
 	bookUpdated: Book;
 	isGoalNewlyMet: boolean;
+	newlyUnlockedBadges?: { id: string; title: string; description: string }[];
 }

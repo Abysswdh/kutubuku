@@ -2,6 +2,7 @@ import { error, redirect } from '@sveltejs/kit';
 import { t } from '$lib/i18n';
 import {
 	fetchBookById,
+	fetchBookSchedulePlan,
 	fetchDailyGoal,
 	fetchReadingPrediction,
 	fetchSessionsForBook,
@@ -36,11 +37,12 @@ export const load: PageServerLoad = async ({ params, locals, parent }) => {
 		});
 	}
 
-	const [sessions, dailyGoal, stats, prediction] = await Promise.all([
+	const [sessions, dailyGoal, stats, prediction, bookPlan] = await Promise.all([
 		fetchSessionsForBook(book.userBookId ?? cleanId, userId),
 		layoutData.dailyGoal ? Promise.resolve(layoutData.dailyGoal) : fetchDailyGoal(userId),
 		layoutData.stats ? Promise.resolve(layoutData.stats) : fetchUserStats(userId),
-		book.userBookId ? fetchReadingPrediction(book.userBookId, userId) : Promise.resolve(null)
+		book.userBookId ? fetchReadingPrediction(book.userBookId, userId) : Promise.resolve(null),
+		book.userBookId ? fetchBookSchedulePlan(book.userBookId, userId) : Promise.resolve(null)
 	]);
 
 	return {
@@ -48,6 +50,7 @@ export const load: PageServerLoad = async ({ params, locals, parent }) => {
 		sessions,
 		dailyGoal,
 		stats,
-		prediction
+		prediction,
+		bookPlan
 	};
 };

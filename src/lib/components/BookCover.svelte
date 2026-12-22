@@ -3,7 +3,7 @@
 		title: string;
 		author?: string;
 		genre?: string;
-		size?: 'sm' | 'md' | 'lg';
+		size?: 'sm' | 'md' | 'lg' | 'card';
 	}
 
 	let { title, author, genre, size = 'md' }: Props = $props();
@@ -45,6 +45,8 @@
 				return 'w-14 h-20 p-2 text-[8px] rounded-xl';
 			case 'lg':
 				return 'w-24 h-36 p-3 text-xs rounded-2xl';
+			case 'card':
+				return 'w-full aspect-[3/4] p-3.5 text-sm rounded-2xl';
 			case 'md':
 			default:
 				return 'w-16 h-24 p-2.5 text-[9px] rounded-xl';
@@ -57,30 +59,30 @@
 	aria-hidden="true"
 >
 	<!-- Book spine crease + subtle light sheen -->
-	<div class="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-black/30"></div>
-	<div class="pointer-events-none absolute inset-y-0 left-1.5 w-px bg-white/15"></div>
-	<div class="pointer-events-none absolute -top-6 -right-6 h-14 w-14 rounded-full bg-white/10 blur-md"></div>
+	<div class="pointer-events-none absolute inset-y-0 left-0 {size === 'card' ? 'w-2.5' : 'w-1.5'} bg-black/30"></div>
+	<div class="pointer-events-none absolute inset-y-0 {size === 'card' ? 'left-2.5' : 'left-1.5'} w-px bg-white/15"></div>
+	<div class="pointer-events-none absolute -top-6 -right-6 {size === 'card' ? 'h-24 w-24' : 'h-14 w-14'} rounded-full bg-white/10 blur-md"></div>
 
 	<!-- Top: Monogram initials -->
-	<div class="relative flex items-center justify-between pl-1.5">
-		<span class="font-mono font-bold tracking-widest opacity-80">{initials}</span>
-		<span class="text-[7px] font-semibold uppercase tracking-wider opacity-60">
-			{genre ? genre.slice(0, 4) : 'BOOK'}
+	<div class="relative flex items-center justify-between {size === 'card' ? 'pl-2.5' : 'pl-1.5'}">
+		<span class="font-mono font-bold tracking-widest opacity-80 {size === 'card' ? 'text-xs' : ''}">{initials}</span>
+		<span class="font-semibold uppercase tracking-wider opacity-65 {size === 'card' ? 'rounded-md bg-white/15 px-1.5 py-0.5 text-[9px]' : 'text-[7px]'}">
+			{size === 'card' ? (genre ? genre.slice(0, 14) : 'BOOK') : (genre ? genre.slice(0, 4) : 'BOOK')}
 		</span>
 	</div>
 
 	<!-- Middle: Subtle divider rule -->
-	<div class="relative my-auto pl-1.5 pr-0.5">
-		<div class="h-0.5 w-5 rounded-full bg-white/30"></div>
+	<div class="relative my-auto {size === 'card' ? 'pl-2.5' : 'pl-1.5'} pr-0.5">
+		<div class="h-0.5 {size === 'card' ? 'w-8' : 'w-5'} rounded-full bg-white/30"></div>
 	</div>
 
 	<!-- Bottom: Title snippet -->
-	<div class="relative pl-1.5">
-		<p class="font-bold tracking-tight leading-tight line-clamp-2">
+	<div class="relative {size === 'card' ? 'pl-2.5' : 'pl-1.5'}">
+		<p class="font-extrabold tracking-tight leading-snug {size === 'card' ? 'line-clamp-3 text-sm' : 'line-clamp-2'}">
 			{title}
 		</p>
 		{#if author && size !== 'sm'}
-			<p class="mt-0.5 truncate text-[7px] opacity-70">
+			<p class="mt-1 truncate opacity-75 {size === 'card' ? 'text-[11px] font-medium' : 'text-[7px]'}">
 				{author}
 			</p>
 		{/if}
