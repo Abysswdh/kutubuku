@@ -168,7 +168,7 @@
 </script>
 
 <svelte:head>
-	<title>{t(lang, 'Pengaturan Admin — Kutubuku', 'Admin Settings — Kutubuku')}</title>
+	<title>{t(lang, 'Pengaturan Admin | Kutubuku', 'Admin Settings | Kutubuku')}</title>
 </svelte:head>
 
 <div class="mx-auto max-w-3xl space-y-6">

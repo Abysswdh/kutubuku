@@ -6,6 +6,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import Mascot from '$lib/components/Mascot.svelte';
 	import ProgressBar from '$lib/components/ProgressBar.svelte';
+	import UserAvatar from '$lib/components/UserAvatar.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -23,13 +24,32 @@
 		return d.toLocaleDateString(locale, { month: 'short', year: 'numeric', timeZone: 'UTC' });
 	}
 
-	async function copyLink() {
+	async function shareProfile() {
+		const shareUrl = window.location.href;
 		try {
-			await navigator.clipboard.writeText(window.location.href);
+			if (navigator.share) {
+				await navigator.share({
+					title: `${profile.userName} | Kutubuku`,
+					text: t(
+						lang,
+						`Lihat progres baca ${profile.userName} di Kutubuku!`,
+						`Check out ${profile.userName}'s reading progress on Kutubuku!`
+					),
+					url: shareUrl
+				});
+				return;
+			}
+			await navigator.clipboard.writeText(shareUrl);
 			copiedLink = true;
 			setTimeout(() => (copiedLink = false), 2200);
 		} catch {
-			// ignore clipboard errors
+			try {
+				await navigator.clipboard.writeText(shareUrl);
+				copiedLink = true;
+				setTimeout(() => (copiedLink = false), 2200);
+			} catch {
+				// ignore clipboard errors
+			}
 		}
 	}
 
@@ -60,8 +80,8 @@
 </script>
 
 <svelte:head>
-	<title>{profile.userName} — {t(lang, 'Kartu Pembaca Kutubuku', 'Kutubuku Reader Card')}</title>
-	<meta property="og:title" content="{profile.userName} — Kutubuku" />
+	<title>{profile.userName} | {t(lang, 'Kartu Pembaca Kutubuku', 'Kutubuku Reader Card')}</title>
+	<meta property="og:title" content="{profile.userName} | Kutubuku" />
 	<meta
 		property="og:description"
 		content={t(
@@ -86,6 +106,19 @@
 				{profile.userId}
 			</span>
 		</div>
+	{:else if data.isSelf}
+		<div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-teal-200 bg-teal-50/70 px-4 py-2.5 text-xs">
+			<a
+				href="/profile"
+				class="inline-flex items-center gap-1.5 font-extrabold text-teal-900 transition hover:text-accent"
+			>
+				<Icon name="arrow-left" class="h-4 w-4" />
+				<span>{t(lang, 'Kembali ke Kamu', 'Back to You')}</span>
+			</a>
+			<span class="font-semibold text-teal-800/80">
+				{t(lang, 'Ini tampilan yang dilihat orang lain', 'Public preview visible to anyone')}
+			</span>
+		</div>
 	{/if}
 
 	<!-- Public Reader Card -->
@@ -93,15 +126,16 @@
 		<div class="bg-gradient-to-r from-teal-800 to-emerald-900 p-6 text-white">
 			<div class="flex items-start justify-between gap-3">
 				<div class="flex min-w-0 items-center gap-4">
-					<div class="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-xl font-black text-white ring-1 ring-white/25">
-						{profile.initials}
-					</div>
+					{#if data.isSelf}
+						<UserAvatar avatar={page.data.avatar} userName={profile.userName} size="lg" variant="dark" />
+					{:else}
+						<div class="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-xl font-black text-white ring-1 ring-white/25">
+							{profile.initials}
+						</div>
+					{/if}
 					<div class="min-w-0 flex-1">
-						<span class="rounded-md bg-white/15 px-2 py-0.5 text-[10px] font-extrabold text-teal-100 uppercase">
-							{t(lang, 'Kartu Pembaca Publik', 'Public Reader Card')}
-						</span>
-						<h1 class="mt-1 truncate text-xl font-black text-white">{profile.userName}</h1>
-						<p class="text-xs font-semibold text-teal-100/80">
+						<h1 class="truncate text-xl font-black text-white">{profile.userName}</h1>
+						<p class="mt-0.5 text-xs font-semibold text-teal-100/80">
 							Level {profile.currentLevel} · {t(lang, 'Bergabung', 'Joined')} {formatJoined(profile.memberSince)}
 						</p>
 					</div>
@@ -110,13 +144,13 @@
 				<div class="flex shrink-0 items-center gap-1.5">
 					<button
 						type="button"
-						onclick={copyLink}
-						title={t(lang, 'Salin tautan profil', 'Copy profile link')}
-						aria-label={t(lang, 'Salin tautan profil', 'Copy profile link')}
+						onclick={shareProfile}
+						title={t(lang, 'Bagikan tautan profil', 'Share profile link')}
+						aria-label={t(lang, 'Bagikan tautan profil', 'Share profile link')}
 						class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-xs font-extrabold text-white transition hover:bg-white/25"
 					>
 						<Icon name={copiedLink ? 'check' : 'share'} class="h-3.5 w-3.5" />
-						<span class="hidden sm:inline">{copiedLink ? t(lang, 'Disalin', 'Copied') : t(lang, 'Salin', 'Share')}</span>
+						<span>{copiedLink ? t(lang, 'Disalin!', 'Copied!') : t(lang, 'Bagikan', 'Share')}</span>
 					</button>
 
 					{#if data.isLoggedIn && !data.isAdminViewer && !data.isSelf}
@@ -129,7 +163,7 @@
 								: 'bg-white text-teal-950 hover:bg-teal-50'}"
 						>
 							<Icon name={data.isFollowing ? 'check' : 'plus'} class="h-3.5 w-3.5" />
-							<span>{data.isFollowing ? t(lang, 'Mengikuti', 'Following') : t(lang, 'Ikuti', 'Follow')}</span>
+							<span>{data.isFollowing ? t(lang, 'Sobat', 'Following') : t(lang, 'Ajak Sobat', 'Add Sobat')}</span>
 						</button>
 					{/if}
 				</div>

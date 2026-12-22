@@ -1,3 +1,5 @@
+import type { AvatarId } from '$lib/avatar';
+
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
 declare global {
@@ -5,6 +7,7 @@ declare global {
 		// interface Error {}
 		interface Locals {
 			lang: 'id' | 'en';
+			avatar: AvatarId;
 			user: {
 				userId: string;
 				userName: string;
@@ -17,6 +20,7 @@ declare global {
 		}
 		interface PageData {
 			lang?: 'id' | 'en';
+			avatar?: AvatarId;
 		}
 		// interface PageState {}
 		// interface Platform {}

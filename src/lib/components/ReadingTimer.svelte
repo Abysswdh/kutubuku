@@ -174,11 +174,6 @@
 				<Icon name="check-circle" class="h-3.5 w-3.5" />
 				{t(lang, 'Target Tercapai', 'Target Met')}
 			</span>
-		{:else if isRunning}
-			<span class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-400/15 px-2.5 py-1 text-[10px] font-extrabold text-emerald-300 uppercase">
-				<span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-				{t(lang, 'Berjalan', 'Running')}
-			</span>
 		{/if}
 	</div>
 
@@ -189,8 +184,7 @@
 		</div>
 		{#if targetSeconds > 0}
 			<div class="mt-3 space-y-1.5">
-				<div class="flex items-center justify-between text-[11px] font-bold text-teal-200/80">
-					<span>{t(lang, `Target: ${targetMinutes} menit`, `Target: ${targetMinutes} min`)}</span>
+				<div class="flex items-center justify-end text-[11px] font-bold text-teal-200/80">
 					<span>{targetProgress}%</span>
 				</div>
 				<div class="h-2 w-full overflow-hidden rounded-full bg-white/10">

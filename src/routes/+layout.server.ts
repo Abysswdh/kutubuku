@@ -38,6 +38,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 
 		return {
 			lang: locals.lang,
+			avatar: locals.avatar,
 			user: locals.user,
 			stats: null,
 			dailyGoal: null,
@@ -65,6 +66,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 
 	return {
 		lang: locals.lang,
+		avatar: locals.avatar,
 		user: locals.user,
 		stats,
 		dailyGoal,

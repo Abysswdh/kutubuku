@@ -64,7 +64,7 @@
 </script>
 
 <svelte:head>
-	<title>{t(lang, 'Katalog Terverifikasi — Kutubuku', 'Verified Catalog — Kutubuku')}</title>
+	<title>{t(lang, 'Katalog Terverifikasi | Kutubuku', 'Verified Catalog | Kutubuku')}</title>
 </svelte:head>
 
 <div class="space-y-5">

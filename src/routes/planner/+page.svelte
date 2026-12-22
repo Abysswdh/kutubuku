@@ -9,6 +9,7 @@
 	import GenreSelect from '$lib/components/GenreSelect.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Mascot from '$lib/components/Mascot.svelte';
+	import Modal from '$lib/components/Modal.svelte';
 	import ReadingCalendar from '$lib/components/ReadingCalendar.svelte';
 
 	let { data }: PageProps = $props();
@@ -89,7 +90,11 @@
 	// Optional Client-side Kutu AI Schedule Coach (Gemini BYOK from localStorage)
 	let geminiApiKey = $state('');
 	let loadingAiAdvice = $state(false);
-	let aiAdvice = $state<{ summary: string; tips: string[] } | null>(null);
+	let aiAdvice = $state<{
+		summary: string;
+		tips: string[];
+		suggestedAdjustment?: { bookId: string; bookTitle: string; targetPagesPerDay: number } | null;
+	} | null>(null);
 	let aiAdviceError = $state<string | null>(null);
 
 	onMount(() => {
@@ -104,6 +109,7 @@
 			const res = await generateScheduleAdvice({
 				apiKey: geminiApiKey,
 				books: activeSchedules.map((s) => ({
+					bookId: s.bookId,
 					title: s.recommendedBookTitle,
 					remainingPages: s.remainingPages ?? 0,
 					targetPagesPerDay: s.targetPagesPerDay,
@@ -117,10 +123,24 @@
 				aiAdviceError = res.error ?? t(lang, 'Gagal meminta saran dari Kutu AI.', 'Failed to load AI advice.');
 				return;
 			}
-			aiAdvice = { summary: res.summary, tips: res.tips };
+			aiAdvice = {
+				summary: res.summary,
+				tips: res.tips,
+				suggestedAdjustment: res.suggestedAdjustment ?? null
+			};
 		} finally {
 			loadingAiAdvice = false;
 		}
+	}
+
+	function applyAiScheduleSuggestion(adj: { bookId: string; targetPagesPerDay: number }) {
+		selectedBookId = adj.bookId;
+		customDailyPages = adj.targetPagesPerDay;
+		const existing = activeSchedules.find((s) => s.bookId === adj.bookId);
+		if (existing?.activeDaysOfWeek?.length) {
+			selectedDays = [...existing.activeDaysOfWeek];
+		}
+		showScheduleGenerator = true;
 	}
 
 	let weekDayOptions = $derived([
@@ -134,7 +154,7 @@
 	]);
 
 	function formatShortDate(isoDate?: string): string {
-		if (!isoDate) return '—';
+		if (!isoDate) return '-';
 		const d = new Date(`${isoDate}T00:00:00Z`);
 		if (Number.isNaN(d.getTime())) return isoDate;
 		return d.toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', {
@@ -280,7 +300,7 @@
 </script>
 
 <svelte:head>
-	<title>{t(lang, 'Jadwal Baca — Kutubuku', 'Reading Planner — Kutubuku')}</title>
+	<title>{t(lang, 'Jadwal Baca | Kutubuku', 'Reading Planner | Kutubuku')}</title>
 </svelte:head>
 
 <div class="space-y-6">
@@ -388,7 +408,7 @@
 					<p class="text-xs font-medium text-zinc-500">
 						{selectedDate < todayIso
 							? t(lang, 'Pilih tanggal lain dengan titik warna untuk melihat riwayat atau rencanamu.', 'Tap another date with a status dot to view past logs or upcoming plans.')
-							: t(lang, 'Tidak ada target wajib di tanggal ini — tetap bebas baca santai atau atur jadwal baru di bawah.', 'No mandatory pages on this date — feel free to read casually or generate a schedule below.')}
+							: t(lang, 'Tidak ada target wajib di tanggal ini, tetap bebas baca santai atau atur jadwal baru di bawah.', 'No mandatory pages on this date, feel free to read casually or generate a schedule below.')}
 					</p>
 				</div>
 			</div>
@@ -526,15 +546,11 @@
 
 			<button
 				type="button"
-				onclick={() => (showScheduleGenerator = !showScheduleGenerator)}
+				onclick={() => (showScheduleGenerator = true)}
 				class="inline-flex items-center gap-1.5 rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-extrabold text-zinc-700 transition-colors hover:border-accent/40 hover:bg-accent-subtle hover:text-accent-text"
 			>
-				<Icon name={showScheduleGenerator ? 'x' : 'sliders'} class="h-3.5 w-3.5" />
-				<span>
-					{showScheduleGenerator
-						? t(lang, 'Tutup', 'Close')
-						: t(lang, 'Atur Jadwal', 'Edit Schedule')}
-				</span>
+				<Icon name="sliders" class="h-3.5 w-3.5" />
+				<span>{t(lang, 'Atur Jadwal', 'Edit Schedule')}</span>
 			</button>
 		</div>
 
@@ -624,21 +640,23 @@
 				{/each}
 			</div>
 
-			<!-- Optional Kutu AI Schedule Coach (Real Gemini BYOK) -->
-			<div class="border-t border-zinc-100 pt-3.5 space-y-3">
+			<!-- Optional Kutu AI Schedule Coach (Distinct Gemini Blue AI Palette) -->
+			<div class="rounded-2xl border-2 border-ai-muted bg-gradient-to-br from-ai-subtle/80 via-white to-sky-50/45 p-3.5 space-y-3">
 				{#if geminiApiKey}
 					<div class="flex flex-wrap items-center justify-between gap-2">
-						<span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-800">
-							<Icon name="star" class="h-3.5 w-3.5 text-accent" />
+						<span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-ai-text">
+							<span class="flex h-6 w-6 items-center justify-center rounded-lg bg-ai text-white">
+								<Icon name="gemini" class="h-3.5 w-3.5" />
+							</span>
 							<span>{t(lang, 'Saran Jadwal Kutu AI', 'Kutu AI Schedule Coach')}</span>
 						</span>
 						<button
 							type="button"
 							disabled={loadingAiAdvice}
 							onclick={handleAskAiCoach}
-							class="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-extrabold text-teal-800 transition hover:bg-teal-100 disabled:opacity-50"
+							class="inline-flex items-center gap-1.5 rounded-xl bg-ai px-3 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-ai-hover disabled:opacity-50"
 						>
-							<Icon name="zap" class="h-3.5 w-3.5" />
+							<Icon name="gemini" class="h-3.5 w-3.5" />
 							<span>
 								{loadingAiAdvice
 									? t(lang, 'Menyusun saran...', 'Thinking...')
@@ -657,32 +675,51 @@
 					{/if}
 
 					{#if aiAdvice}
-						<div class="rounded-2xl border border-teal-200/80 bg-teal-50/60 p-3.5 space-y-2.5">
+						<div class="rounded-xl border border-ai-muted bg-white p-3.5 space-y-2.5">
 							<div class="flex items-start gap-2.5">
 								<Mascot mood="excited" size="sm" class="w-12 shrink-0" label="Kutu AI" />
-								<p class="text-xs font-bold leading-relaxed text-teal-950">
+								<p class="text-xs font-bold leading-relaxed text-ai-text">
 									{aiAdvice.summary}
 								</p>
 							</div>
 							{#if aiAdvice.tips.length > 0}
-								<ul class="space-y-1.5 pl-1 text-xs font-semibold text-teal-900/85">
+								<ul class="space-y-1.5 pl-1 text-xs font-semibold text-zinc-700">
 									{#each aiAdvice.tips as tip, i (i)}
 										<li class="flex items-start gap-2">
-											<Icon name="check-circle" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+											<Icon name="check-circle" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-ai" />
 											<span>{tip}</span>
 										</li>
 									{/each}
 								</ul>
 							{/if}
+							{#if aiAdvice.suggestedAdjustment}
+								{@const adj = aiAdvice.suggestedAdjustment}
+								<div class="border-t border-ai-muted/70 pt-2.5">
+									<button
+										type="button"
+										onclick={() => applyAiScheduleSuggestion(adj)}
+										class="inline-flex items-center gap-1.5 rounded-xl border border-ai/30 bg-ai-subtle px-3 py-1.5 text-xs font-extrabold text-ai-text transition hover:bg-ai hover:text-white"
+									>
+										<Icon name="sliders" class="h-3.5 w-3.5" />
+										<span>
+											{t(
+												lang,
+												`Terapkan Saran: ${adj.bookTitle} (${adj.targetPagesPerDay} hlm/sesi)`,
+												`Apply Suggestion: ${adj.bookTitle} (${adj.targetPagesPerDay} pg/day)`
+											)}
+										</span>
+									</button>
+								</div>
+							{/if}
 						</div>
 					{/if}
 				{:else}
 					<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-						<span class="inline-flex items-center gap-1.5 font-semibold text-zinc-500">
-							<Icon name="star" class="h-3.5 w-3.5 text-zinc-400" />
+						<span class="inline-flex items-center gap-1.5 font-bold text-ai-text/80">
+							<Icon name="gemini" class="h-3.5 w-3.5 text-ai" />
 							<span>{t(lang, 'Ingin saran jadwal personal dari Kutu AI?', 'Want personal schedule coaching from Kutu AI?')}</span>
 						</span>
-						<a href="/settings" class="inline-flex items-center gap-1 font-extrabold text-accent hover:underline">
+						<a href="/settings" class="inline-flex items-center gap-1 font-extrabold text-ai hover:underline">
 							<span>{t(lang, 'Pasang Gemini Key', 'Add Gemini Key')}</span>
 							<Icon name="arrow-right" class="h-3.5 w-3.5" />
 						</a>
@@ -699,81 +736,9 @@
 				</p>
 			</div>
 		{/if}
-
-		{#if showScheduleGenerator}
-			<form onsubmit={handleGenerateSchedule} class="space-y-3 border-t border-zinc-100 pt-4 text-xs">
-				<div>
-					<label for="sched-book" class="block font-bold text-zinc-700">
-						{t(lang, 'Buku Fokus', 'Focus Book')}
-					</label>
-					{#if schedulableBooks.length === 0}
-						<p class="mt-1 rounded-xl border border-dashed border-zinc-200 bg-zinc-50 px-3 py-2 text-zinc-500">
-							{t(lang, 'Belum ada buku aktif di rakmu — tambahkan dulu di bawah.', 'No active books on your shelf yet — add one below first.')}
-						</p>
-					{:else}
-						<select
-							id="sched-book"
-							bind:value={selectedBookId}
-							class="mt-1 h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-900"
-						>
-							{#each schedulableBooks as b (b.id)}
-								<option value={b.id}>
-									{b.title} ({Math.max(0, b.totalPages - b.currentPage)} {t(lang, 'hlm tersisa', 'pg left')})
-								</option>
-							{/each}
-						</select>
-					{/if}
-				</div>
-
-				<div>
-					<label for="sched-pages" class="block font-bold text-zinc-700">
-						{t(lang, 'Target Halaman Harian', 'Daily Target Pages')}
-					</label>
-					<input
-						id="sched-pages"
-						type="number"
-						min="5"
-						max="200"
-						bind:value={customDailyPages}
-						required
-						class="mt-1 h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-900"
-					/>
-				</div>
-
-				<div>
-					<span class="block font-bold text-zinc-700">
-						{t(lang, 'Hari Baca Pilihan', 'Preferred Reading Days')}
-					</span>
-					<div class="mt-1.5 grid grid-cols-7 gap-1.5">
-						{#each weekDayOptions as opt (opt.day)}
-							{@const active = selectedDays.includes(opt.day)}
-							<button
-								type="button"
-								onclick={() => togglePreferredDay(opt.day)}
-								class="rounded-xl border-2 py-2 text-[11px] font-extrabold transition {active
-									? 'border-accent bg-accent-subtle text-accent'
-									: 'border-zinc-200 bg-white text-zinc-400 hover:border-zinc-300'}"
-							>
-								{opt.label}
-							</button>
-						{/each}
-					</div>
-				</div>
-
-				<button
-					type="submit"
-					disabled={isGeneratingSchedule || schedulableBooks.length === 0}
-					class="btn-tactile flex min-h-[44px] w-full items-center justify-center rounded-xl border-teal-900 bg-accent px-4 py-2 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
-				>
-					{isGeneratingSchedule
-						? t(lang, 'Menyusun Jadwal...', 'Generating Schedule...')
-						: t(lang, 'Simpan Jadwal Buku', 'Save Book Schedule')}
-				</button>
-			</form>
-		{/if}
 	</section>
 
-	<!-- Planned / Up-Next Queue (Only books waiting to be started, avoiding Jurnal duplication) -->
+	<!-- Planned / Up-Next Queue (Only books waiting to be started, avoiding Beranda/Rak duplication) -->
 	<section class="space-y-3">
 		<div class="flex items-center justify-between gap-2">
 			<h2 class="text-xs font-extrabold tracking-wider text-zinc-400 uppercase">
@@ -784,114 +749,17 @@
 			</h2>
 			<button
 				type="button"
-				onclick={() => (showAddBook = !showAddBook)}
-				class="inline-flex shrink-0 items-center gap-1 rounded-xl border-2 border-zinc-200 bg-white px-3 py-1.5 text-xs font-extrabold text-accent transition-colors hover:bg-zinc-50"
+				onclick={() => (showAddBook = true)}
+				class="inline-flex shrink-0 items-center gap-1 rounded-xl border-2 border-zinc-200 bg-white px-3 py-1.5 text-xs font-extrabold text-accent transition-colors hover:border-accent/40 hover:bg-zinc-50"
 			>
-				<Icon name={showAddBook ? 'x' : 'plus'} class="h-3.5 w-3.5" />
-				<span>{showAddBook ? t(lang, 'Batal', 'Cancel') : t(lang, 'Tambah Buku', 'Add Book')}</span>
+				<Icon name="plus" class="h-3.5 w-3.5" />
+				<span>{t(lang, 'Tambah Buku', 'Add Book')}</span>
 			</button>
 		</div>
 
-		{#if showAddBook}
-			<form onsubmit={handleAddBook} class="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs space-y-3 text-xs">
-				<div class="flex items-center justify-between">
-					<h3 class="text-sm font-extrabold text-zinc-900">
-						{t(lang, 'Tambah Buku ke Rak', 'Add Owned Book to Shelf')}
-					</h3>
-					<span class="text-[11px] font-bold text-zinc-400">
-						{activeReadingCount}/{maxConcurrent} {t(lang, 'slot aktif terpakai', 'active slots used')}
-					</span>
-				</div>
-
-				<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-					<div>
-						<label for="book-title-input" class="block font-bold text-zinc-700">{t(lang, 'Judul *', 'Title *')}</label>
-						<input
-							id="book-title-input"
-							type="text"
-							required
-							placeholder={t(lang, 'mis. Filosofi Teras', 'e.g. The Psychology of Money')}
-							bind:value={newTitle}
-							class="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-xs"
-						/>
-					</div>
-					<div>
-						<label for="book-author-input" class="block font-bold text-zinc-700">{t(lang, 'Penulis *', 'Author *')}</label>
-						<input
-							id="book-author-input"
-							type="text"
-							required
-							placeholder={t(lang, 'mis. Henry Manampiring', 'e.g. Morgan Housel')}
-							bind:value={newAuthor}
-							class="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-xs"
-						/>
-					</div>
-					<div>
-						<label for="book-publisher-input" class="block font-bold text-zinc-700">{t(lang, 'Penerbit', 'Publisher')}</label>
-						<input
-							id="book-publisher-input"
-							type="text"
-							placeholder={t(lang, 'mis. Penerbit Buku Kompas', 'e.g. Harriman House')}
-							bind:value={newPublisher}
-							class="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-xs"
-						/>
-					</div>
-					<div>
-						<label for="book-isbn-input" class="block font-bold text-zinc-700">{t(lang, 'ISBN-13 (13 digit)', 'ISBN-13 (13 digits)')}</label>
-						<input
-							id="book-isbn-input"
-							type="text"
-							maxlength="13"
-							placeholder="9780857197689"
-							bind:value={newIsbn13}
-							class="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-xs"
-						/>
-					</div>
-					<div>
-						<label for="book-pages-input" class="block font-bold text-zinc-700">{t(lang, 'Total Halaman *', 'Total Pages *')}</label>
-						<input
-							id="book-pages-input"
-							type="number"
-							min="1"
-							required
-							bind:value={newTotalPages}
-							class="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-xs font-bold"
-						/>
-					</div>
-					<div>
-						<label for="book-genre-input" class="block font-bold text-zinc-700">Genre</label>
-						<div class="mt-1">
-							<GenreSelect id="book-genre-input" bind:value={newGenre} {genres} {lang} />
-						</div>
-					</div>
-					<div class="sm:col-span-2">
-						<label for="book-status-input" class="block font-bold text-zinc-700">{t(lang, 'Status Awal', 'Initial Shelf Status')}</label>
-						<select
-							id="book-status-input"
-							bind:value={newStatus}
-							class="mt-1 h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold"
-						>
-							<option value="want_to_read">{t(lang, 'Rencana (Antrean)', 'Planned (Up Next)')}</option>
-							<option value="reading" disabled={activeReadingCount >= maxConcurrent}>
-								{t(lang, 'Sedang Dibaca', 'Reading Now')} {activeReadingCount >= maxConcurrent ? t(lang, '(Batas Penuh)', '(Max Limit Reached)') : ''}
-							</option>
-						</select>
-					</div>
-				</div>
-
-				<button
-					type="submit"
-					disabled={isAddingBook}
-					class="btn-tactile flex min-h-[44px] w-full items-center justify-center rounded-xl border-teal-900 bg-accent px-4 py-2 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
-				>
-					{isAddingBook ? t(lang, 'Menyimpan...', 'Adding Book...') : t(lang, 'Simpan ke Rak', 'Save Book to Shelf')}
-				</button>
-			</form>
-		{/if}
-
 		{#if plannedQueue.length === 0}
 			<p class="rounded-2xl border border-dashed border-zinc-200 bg-white px-4 py-3 text-center text-xs font-medium text-zinc-500">
-				{t(lang, 'Tidak ada buku di antrean rencana. Buku yang sedang dibaca tampil di Jurnal & Jadwal Aktif di atas.', 'No queued books waiting. Active books appear in your Journal and Active Schedules above.')}
+				{t(lang, 'Tidak ada buku di antrean rencana. Lihat seluruh koleksimu di halaman Rak Buku.', 'No queued books waiting. View your full collection in Bookshelf.')}
 			</p>
 		{:else}
 			<div class="space-y-2">
@@ -918,3 +786,175 @@
 		{/if}
 	</section>
 </div>
+
+<!-- Blur Modal: Create / Edit Book Schedule -->
+<Modal
+	open={showScheduleGenerator}
+	title={t(lang, 'Atur / Buat Jadwal Baca', 'Customize Reading Schedule')}
+	subtitle={t(lang, 'Pilih buku, target halaman harian, dan hari baca favoritmu.', 'Pick a book, daily page goal, and your preferred reading days.')}
+	onClose={() => (showScheduleGenerator = false)}
+>
+	<form onsubmit={handleGenerateSchedule} class="space-y-4 text-xs">
+		<div>
+			<label for="sched-book" class="block font-bold text-zinc-700">
+				{t(lang, 'Buku Fokus', 'Focus Book')}
+			</label>
+			{#if schedulableBooks.length === 0}
+				<p class="mt-1 rounded-xl border border-dashed border-zinc-200 bg-zinc-50 px-3 py-2 text-zinc-500">
+					{t(lang, 'Belum ada buku aktif di rakmu, tambahkan buku terlebih dahulu.', 'No active books on your shelf yet, add one first.')}
+				</p>
+			{:else}
+				<select
+					id="sched-book"
+					bind:value={selectedBookId}
+					class="mt-1 h-10 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+				>
+					{#each schedulableBooks as b (b.id)}
+						<option value={b.id}>
+							{b.title} ({Math.max(0, b.totalPages - b.currentPage)} {t(lang, 'hlm tersisa', 'pg left')})
+						</option>
+					{/each}
+				</select>
+			{/if}
+		</div>
+
+		<div>
+			<label for="sched-pages" class="block font-bold text-zinc-700">
+				{t(lang, 'Target Halaman per Sesi', 'Target Pages per Session')}
+			</label>
+			<input
+				id="sched-pages"
+				type="number"
+				min="5"
+				max="200"
+				bind:value={customDailyPages}
+				required
+				class="mt-1 h-10 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 text-sm font-extrabold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+			/>
+		</div>
+
+		<div>
+			<span class="block font-bold text-zinc-700">
+				{t(lang, 'Hari Baca Pilihan', 'Preferred Reading Days')}
+			</span>
+			<div class="mt-1.5 grid grid-cols-7 gap-1.5">
+				{#each weekDayOptions as opt (opt.day)}
+					{@const active = selectedDays.includes(opt.day)}
+					<button
+						type="button"
+						onclick={() => togglePreferredDay(opt.day)}
+						class="rounded-xl border-2 py-2.5 text-[11px] font-extrabold transition {active
+							? 'border-accent bg-accent text-white shadow-2xs'
+							: 'border-zinc-200 bg-white text-zinc-500 hover:border-zinc-300'}"
+					>
+						{opt.label}
+					</button>
+				{/each}
+			</div>
+		</div>
+
+		<button
+			type="submit"
+			disabled={isGeneratingSchedule || schedulableBooks.length === 0}
+			class="btn-tactile flex min-h-[46px] w-full items-center justify-center rounded-2xl border-teal-900 bg-accent px-4 py-2.5 text-xs font-extrabold tracking-wider text-white uppercase hover:bg-accent-hover disabled:opacity-50"
+		>
+			{isGeneratingSchedule
+				? t(lang, 'Menyusun Jadwal...', 'Generating Schedule...')
+				: t(lang, 'Simpan Jadwal Buku', 'Save Book Schedule')}
+		</button>
+	</form>
+</Modal>
+
+<!-- Blur Modal: Add Book to Shelf -->
+<Modal
+	open={showAddBook}
+	title={t(lang, 'Tambah Buku ke Rak', 'Add Owned Book to Shelf')}
+	subtitle={t(lang, `${activeReadingCount}/${maxConcurrent} slot sedang dibaca terpakai`, `${activeReadingCount}/${maxConcurrent} active reading slots used`)}
+	onClose={() => (showAddBook = false)}
+>
+	<form onsubmit={handleAddBook} class="space-y-3 text-xs">
+		<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+			<div>
+				<label for="book-title-input" class="block font-bold text-zinc-700">{t(lang, 'Judul *', 'Title *')}</label>
+				<input
+					id="book-title-input"
+					type="text"
+					required
+					placeholder={t(lang, 'mis. Filosofi Teras', 'e.g. The Psychology of Money')}
+					bind:value={newTitle}
+					class="mt-1 h-10 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+				/>
+			</div>
+			<div>
+				<label for="book-author-input" class="block font-bold text-zinc-700">{t(lang, 'Penulis *', 'Author *')}</label>
+				<input
+					id="book-author-input"
+					type="text"
+					required
+					placeholder={t(lang, 'mis. Henry Manampiring', 'e.g. Morgan Housel')}
+					bind:value={newAuthor}
+					class="mt-1 h-10 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+				/>
+			</div>
+			<div>
+				<label for="book-publisher-input" class="block font-bold text-zinc-700">{t(lang, 'Penerbit', 'Publisher')}</label>
+				<input
+					id="book-publisher-input"
+					type="text"
+					placeholder={t(lang, 'mis. Penerbit Buku Kompas', 'e.g. Harriman House')}
+					bind:value={newPublisher}
+					class="mt-1 h-10 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+				/>
+			</div>
+			<div>
+				<label for="book-isbn-input" class="block font-bold text-zinc-700">{t(lang, 'ISBN-13 (13 digit)', 'ISBN-13 (13 digits)')}</label>
+				<input
+					id="book-isbn-input"
+					type="text"
+					maxlength="13"
+					placeholder="9780857197689"
+					bind:value={newIsbn13}
+					class="mt-1 h-10 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+				/>
+			</div>
+			<div>
+				<label for="book-pages-input" class="block font-bold text-zinc-700">{t(lang, 'Total Halaman *', 'Total Pages *')}</label>
+				<input
+					id="book-pages-input"
+					type="number"
+					min="1"
+					required
+					bind:value={newTotalPages}
+					class="mt-1 h-10 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 text-xs font-bold focus:border-accent focus:bg-white focus:outline-none"
+				/>
+			</div>
+			<div>
+				<label for="book-genre-input" class="block font-bold text-zinc-700">Genre</label>
+				<div class="mt-1">
+					<GenreSelect id="book-genre-input" bind:value={newGenre} {genres} {lang} />
+				</div>
+			</div>
+			<div class="sm:col-span-2">
+				<label for="book-status-input" class="block font-bold text-zinc-700">{t(lang, 'Status Awal', 'Initial Shelf Status')}</label>
+				<select
+					id="book-status-input"
+					bind:value={newStatus}
+					class="mt-1 h-10 w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3 text-xs font-semibold focus:border-accent focus:bg-white focus:outline-none"
+				>
+					<option value="want_to_read">{t(lang, 'Rencana (Antrean)', 'Planned (Up Next)')}</option>
+					<option value="reading" disabled={activeReadingCount >= maxConcurrent}>
+						{t(lang, 'Sedang Dibaca', 'Reading Now')} {activeReadingCount >= maxConcurrent ? t(lang, '(Batas Penuh)', '(Max Limit Reached)') : ''}
+					</option>
+				</select>
+			</div>
+		</div>
+
+		<button
+			type="submit"
+			disabled={isAddingBook}
+			class="btn-tactile flex min-h-[46px] w-full items-center justify-center rounded-2xl border-teal-900 bg-accent px-4 py-2.5 text-xs font-extrabold tracking-wider text-white uppercase hover:bg-accent-hover disabled:opacity-50"
+		>
+			{isAddingBook ? t(lang, 'Menyimpan...', 'Adding Book...') : t(lang, 'Simpan ke Rak', 'Save Book to Shelf')}
+		</button>
+	</form>
+</Modal>

@@ -43,8 +43,8 @@
 <svelte:head>
 	<title>
 		{isAdminUser
-			? t(lang, 'Kutubuku Admin — Panel Moderator', 'Kutubuku Admin — Moderator Console')
-			: t(lang, 'Kutubuku — Jurnal Baca Harian', 'Kutubuku — Gamified Book Journal')}
+			? t(lang, 'Kutubuku Admin | Panel Moderator', 'Kutubuku Admin | Moderator Console')
+			: t(lang, 'Kutubuku | Jurnal Baca Harian', 'Kutubuku | Gamified Book Journal')}
 	</title>
 	<meta
 		name="description"
@@ -65,7 +65,7 @@
 	{#if isAuthOrOnboarding}
 		<main
 			class="mx-auto flex min-h-dvh w-full flex-col justify-center px-4 py-8 sm:py-10 {isOnboarding
-				? 'max-w-2xl'
+				? 'max-w-xl'
 				: 'max-w-md'}"
 		>
 			{@render children()}

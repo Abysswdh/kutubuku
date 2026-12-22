@@ -81,7 +81,7 @@
 </script>
 
 <svelte:head>
-	<title>Sobat — Kutubuku</title>
+	<title>Sobat | Kutubuku</title>
 </svelte:head>
 
 <div class="space-y-5">

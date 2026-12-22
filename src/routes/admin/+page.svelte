@@ -369,7 +369,7 @@
 <svelte:window onkeydown={handleAdminKeydown} />
 
 <svelte:head>
-	<title>{t(lang, 'Panel Admin — Kutubuku', 'Admin Console — Kutubuku')}</title>
+	<title>{t(lang, 'Panel Admin | Kutubuku', 'Admin Console | Kutubuku')}</title>
 </svelte:head>
 
 <div class="space-y-6">

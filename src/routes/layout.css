@@ -18,6 +18,13 @@
 	--color-reward-subtle: #fffbeb;
 	--color-reward-muted: #fde68a;
 	--color-reward-text: #92400e;
+
+	/* Dedicated AI accent: distinct Gemini Blue used ONLY for Kutu AI elements */
+	--color-ai: #2563eb;
+	--color-ai-hover: #1d4ed8;
+	--color-ai-subtle: #eff6ff;
+	--color-ai-muted: #bfdbfe;
+	--color-ai-text: #1e3a8a;
 }
 
 @layer base {

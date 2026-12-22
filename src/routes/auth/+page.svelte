@@ -2,7 +2,6 @@
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
 	import Icon from '$lib/components/Icon.svelte';
-	import Mascot from '$lib/components/Mascot.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -67,17 +66,14 @@
 <svelte:head>
 	<title>
 		{mode === 'register'
-			? t(lang, 'Daftar — Kutubuku', 'Sign Up — Kutubuku')
-			: t(lang, 'Masuk — Kutubuku', 'Sign In — Kutubuku')}
+			? t(lang, 'Daftar | Kutubuku', 'Sign Up | Kutubuku')
+			: t(lang, 'Masuk | Kutubuku', 'Sign In | Kutubuku')}
 	</title>
 </svelte:head>
 
 <div class="space-y-5">
-	<!-- Brand Header with clickable home link & Kutu -->
+	<!-- Brand Header with clickable home link -->
 	<div class="text-center space-y-2">
-		<div class="flex justify-center">
-			<Mascot mood="waving" size="sm" label={t(lang, 'Kutu menyapa', 'Kutu waving')} />
-		</div>
 		<a href="/" aria-label="Kutubuku" class="inline-block rounded-xl">
 			<img src="/brand/logo-full-teal.svg" alt="Kutubuku" class="mx-auto h-10 w-auto" />
 		</a>

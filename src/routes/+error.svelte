@@ -31,7 +31,7 @@
 </script>
 
 <svelte:head>
-	<title>{status} — Kutubuku</title>
+	<title>{status} | Kutubuku</title>
 </svelte:head>
 
 <div class="mx-auto flex min-h-[65dvh] max-w-md flex-col items-center justify-center px-4 text-center">

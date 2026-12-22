@@ -9,6 +9,7 @@
 	import GenreSelect from '$lib/components/GenreSelect.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Mascot from '$lib/components/Mascot.svelte';
+	import Modal from '$lib/components/Modal.svelte';
 	import ProgressBar from '$lib/components/ProgressBar.svelte';
 	import ReadingTimer from '$lib/components/ReadingTimer.svelte';
 	import type { BookStatus, DropReason } from '$lib/types';
@@ -42,7 +43,7 @@
 	});
 
 	function formatLongDate(iso?: string | null): string {
-		if (!iso) return '—';
+		if (!iso) return '-';
 		const d = new Date(`${iso}T00:00:00Z`);
 		if (Number.isNaN(d.getTime())) return iso;
 		return d.toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', {
@@ -62,7 +63,7 @@
 
 	let geminiApiKey = $state('');
 	let isCheckingAiNote = $state(false);
-	let aiNoteResult = $state<{ coherent: boolean; feedback: string } | null>(null);
+	let aiNoteResult = $state<{ ok: boolean; coherent: boolean; feedback: string } | null>(null);
 
 	onMount(() => {
 		geminiApiKey = getStoredGeminiKey();
@@ -185,7 +186,7 @@
 				note: trimmedNote,
 				lang
 			});
-			aiNoteResult = { coherent: res.coherent, feedback: res.feedback };
+			aiNoteResult = { ok: res.ok, coherent: res.coherent, feedback: res.feedback };
 		} finally {
 			isCheckingAiNote = false;
 		}
@@ -384,43 +385,46 @@
 </script>
 
 <svelte:head>
-	<title>{book.title} — Kutubuku</title>
+	<title>{book.title} | Kutubuku</title>
 </svelte:head>
 
 <div class="space-y-6 pb-12">
 	<!-- Top Navigation / Back & Edit -->
 	<div class="flex items-center justify-between">
 		<a
-			href="/"
+			href="/shelf"
 			class="flex min-h-[40px] items-center gap-1.5 rounded-xl px-1 text-xs font-extrabold text-zinc-600 transition-colors hover:text-zinc-900"
-			aria-label={t(lang, 'Kembali ke Jurnal', 'Back to dashboard')}
+			aria-label={t(lang, 'Kembali ke Rak Buku', 'Back to Bookshelf')}
 		>
 			<Icon name="arrow-left" class="h-4 w-4" />
-			<span>{t(lang, 'Kembali', 'Dashboard')}</span>
+			<span>{t(lang, 'Rak Buku', 'Bookshelf')}</span>
 		</a>
 
 		<button
 			type="button"
 			onclick={() => {
-				showEditForm = !showEditForm;
+				showEditForm = true;
 				confirmDelete = false;
+				editError = null;
 			}}
-			class="inline-flex items-center gap-1.5 rounded-xl border-2 border-zinc-200 bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50"
+			class="inline-flex items-center gap-1.5 rounded-xl border-2 border-zinc-200 bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-700 transition hover:border-accent hover:text-accent"
 		>
-			<Icon name={showEditForm ? 'x' : 'pencil'} class="h-3.5 w-3.5" />
-			<span>{showEditForm ? t(lang, 'Batal Edit', 'Cancel Edit') : 'Edit'}</span>
+			<Icon name="pencil" class="h-3.5 w-3.5" />
+			<span>{t(lang, 'Edit Buku', 'Edit Book')}</span>
 		</button>
 	</div>
 
-	{#if showEditForm}
-		<form
-			onsubmit={handleSaveEdit}
-			class="rounded-2xl border-2 border-accent/30 bg-white p-5 shadow-sm space-y-3.5"
-		>
-			<h2 class="text-sm font-extrabold text-zinc-900">
-				{t(lang, 'Edit Detail Buku', 'Edit Book Details')}
-			</h2>
-
+	<!-- Blurred Edit Book Modal -->
+	<Modal
+		open={showEditForm}
+		title={t(lang, 'Edit Detail Buku', 'Edit Book Details')}
+		subtitle={book.title}
+		onClose={() => {
+			showEditForm = false;
+			confirmDelete = false;
+		}}
+	>
+		<form onsubmit={handleSaveEdit} class="space-y-4">
 			{#if editError}
 				<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
 					<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
@@ -478,7 +482,7 @@
 				</div>
 			</div>
 
-			<div class="flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
+			<div class="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3">
 				{#if !confirmDelete}
 					<button
 						type="button"
@@ -511,13 +515,13 @@
 				<button
 					type="submit"
 					disabled={isSavingEdit}
-					class="rounded-xl bg-accent px-4 py-2 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
+					class="btn-tactile rounded-xl border-teal-900 bg-accent px-4 py-2 text-xs font-extrabold text-white hover:bg-accent-hover disabled:opacity-50"
 				>
 					{isSavingEdit ? t(lang, 'Menyimpan...', 'Saving...') : t(lang, 'Simpan Perubahan', 'Save Changes')}
 				</button>
 			</div>
 		</form>
-	{/if}
+	</Modal>
 
 	<!-- Book Header Card -->
 	<header
@@ -870,17 +874,14 @@
 				{/if}
 
 				{#if geminiApiKey}
-					<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-						<span class="text-[11px] font-semibold text-zinc-400">
-							{t(lang, 'Kutu AI aktif (opsional)', 'Kutu AI connected (optional)')}
-						</span>
+					<div class="flex justify-end pt-0.5">
 						<button
 							type="button"
 							disabled={!isNoteValid || isCheckingAiNote}
 							onclick={handleVerifyNoteWithAi}
-							class="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-extrabold text-teal-800 transition hover:bg-teal-100 disabled:opacity-45"
+							class="inline-flex items-center gap-1.5 rounded-lg border-2 border-ai-muted bg-ai-subtle px-2.5 py-1 text-[11px] font-extrabold text-ai-text transition hover:border-ai hover:bg-ai hover:text-white disabled:opacity-45"
 						>
-							<Icon name="star" class="h-3 w-3" />
+							<Icon name="gemini" class="h-3 w-3" />
 							<span>
 								{isCheckingAiNote
 									? t(lang, 'Kutu AI memeriksa...', 'Kutu AI reviewing...')
@@ -891,21 +892,28 @@
 
 					{#if aiNoteResult}
 						<div
-							class="flex items-start gap-2.5 rounded-2xl border p-3 text-xs {aiNoteResult.coherent
-								? 'border-teal-200 bg-teal-50/70 text-teal-900'
-								: 'border-amber-200 bg-amber-50/80 text-amber-900'}"
+							class="flex items-start gap-2.5 rounded-2xl border-2 p-3 text-xs {!aiNoteResult.ok
+								? 'border-red-200 bg-red-50/80 text-red-800'
+								: aiNoteResult.coherent
+									? 'border-ai-muted bg-gradient-to-br from-ai-subtle to-sky-50/70 text-ai-text'
+									: 'border-amber-200 bg-amber-50/80 text-amber-900'}"
 						>
 							<Mascot
-								mood={aiNoteResult.coherent ? 'excited' : 'thinking'}
+								mood={!aiNoteResult.ok ? 'thinking' : aiNoteResult.coherent ? 'excited' : 'thinking'}
 								size="sm"
 								class="w-12 shrink-0"
 								label="Kutu AI"
 							/>
 							<div class="min-w-0 flex-1 space-y-0.5">
-								<p class="text-[10px] font-extrabold tracking-wider uppercase opacity-75">
-									{aiNoteResult.coherent
-										? t(lang, 'Tanggapan Kutu AI', 'Kutu AI Reflection')
-										: t(lang, 'Saran Kutu AI', 'Kutu AI Nudge')}
+								<p class="inline-flex items-center gap-1 text-[10px] font-extrabold tracking-wider uppercase opacity-80">
+									<Icon name={!aiNoteResult.ok ? 'alert-triangle' : 'gemini'} class="h-3 w-3" />
+									<span>
+										{!aiNoteResult.ok
+											? t(lang, 'Kutu AI Gagal Merespons', 'Kutu AI Error')
+											: aiNoteResult.coherent
+												? t(lang, 'Tanggapan Kutu AI', 'Kutu AI Reflection')
+												: t(lang, 'Saran Kutu AI', 'Kutu AI Nudge')}
+									</span>
 								</p>
 								<p class="font-semibold leading-relaxed">{aiNoteResult.feedback}</p>
 							</div>
@@ -941,13 +949,6 @@
 					<h2 class="text-base font-extrabold text-zinc-900">
 						{t(lang, 'Prediksi & Target Baca', 'Reading Forecast & Target')}
 					</h2>
-					<p class="text-xs text-zinc-500">
-						{t(
-							lang,
-							'Perbandingan jadwal target dengan kecepatan baca aktualmu.',
-							'Compares your planned target with your actual reading pace.'
-						)}
-					</p>
 				</div>
 			</div>
 
@@ -1024,9 +1025,6 @@
 						<p class="mt-1 text-base font-black text-zinc-900">
 							{formatLongDate(bookPlan.targetFinishDate)}
 						</p>
-						<p class="mt-0.5 text-[11px] font-semibold text-zinc-500">
-							{bookPlan.targetPagesPerDay} {t(lang, 'hlm/sesi', 'pg/session')} · {bookPlan.activeDaysOfWeek?.length ?? 7} {t(lang, 'hari/minggu', 'days/week')}
-						</p>
 					</div>
 
 					<div class="rounded-2xl border border-teal-200/80 bg-teal-50/80 p-3.5">
@@ -1035,11 +1033,6 @@
 						</p>
 						<p class="mt-1 text-base font-black text-teal-900">
 							{formatLongDate(bookPlan.predictedFinishDate)}
-						</p>
-						<p class="mt-0.5 text-[11px] font-semibold text-teal-700">
-							{prediction?.estimatedDays != null
-								? t(lang, `~${prediction.estimatedDays} hari lagi berdasarkan pace aktual`, `~${prediction.estimatedDays} days left at current pace`)
-								: t(lang, 'Berdasarkan histori 14 hari terakhir', 'Based on recent 14-day history')}
 						</p>
 					</div>
 				</div>
@@ -1106,8 +1099,8 @@
 									{:else if bookPlan.requiredPagesPerReadingDay != null}
 										{t(
 											lang,
-											`Butuh minimal ${bookPlan.requiredPagesPerReadingDay} halaman di setiap sisa ${bookPlan.remainingReadingDays} hari terjadwal — atau perpanjang jadwal di halaman Jadwal.`,
-											`Read at least ${bookPlan.requiredPagesPerReadingDay} pages on each of the ${bookPlan.remainingReadingDays} remaining scheduled days — or extend your schedule in Planner.`
+											`Butuh minimal ${bookPlan.requiredPagesPerReadingDay} halaman di setiap sisa ${bookPlan.remainingReadingDays} hari terjadwal, atau perpanjang jadwal di halaman Jadwal.`,
+											`Read at least ${bookPlan.requiredPagesPerReadingDay} pages on each of the ${bookPlan.remainingReadingDays} remaining scheduled days, or extend your schedule in Planner.`
 										)}
 									{:else}
 										{t(
@@ -1151,20 +1144,20 @@
 
 					<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3">
 						<p class="text-[10px] font-bold text-zinc-500 uppercase">{t(lang, 'Rata-rata', 'Daily Pace')}</p>
-						<p class="mt-1 text-lg font-black text-teal-700">{prediction.avgPagesPerDay?.toFixed(1) ?? '—'}</p>
+						<p class="mt-1 text-lg font-black text-teal-700">{prediction.avgPagesPerDay?.toFixed(1) ?? '-'}</p>
 						<p class="text-[10px] font-medium text-zinc-400">{t(lang, 'hlm/hari', 'pg/day')}</p>
 					</div>
 
 					<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3">
 						<p class="text-[10px] font-bold text-zinc-500 uppercase">{t(lang, 'Kecepatan', 'Speed')}</p>
-						<p class="mt-1 text-lg font-black text-teal-700">{prediction.pagesPerHour?.toFixed(1) ?? '—'}</p>
+						<p class="mt-1 text-lg font-black text-teal-700">{prediction.pagesPerHour?.toFixed(1) ?? '-'}</p>
 						<p class="text-[10px] font-medium text-zinc-400">{t(lang, 'hlm/jam', 'pg/hr')}</p>
 					</div>
 
 					<div class="rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3">
 						<p class="text-[10px] font-bold text-zinc-500 uppercase">{t(lang, 'Sisa Waktu', 'Time Left')}</p>
 						<p class="mt-1 text-lg font-black text-teal-700">
-							{prediction.remainingMinutes !== null ? formatMinutes(prediction.remainingMinutes) : '—'}
+							{prediction.remainingMinutes !== null ? formatMinutes(prediction.remainingMinutes) : '-'}
 						</p>
 						<p class="text-[10px] font-medium text-zinc-400">{t(lang, 'waktu baca', 'read time')}</p>
 					</div>

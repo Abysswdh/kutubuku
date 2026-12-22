@@ -45,7 +45,9 @@
 
 	let displayMessage = $derived.by(() => {
 		if (message) return message;
-		if (targetPath === '/') return t(lang, 'Menyiapkan rak bukumu...', 'Opening your reading shelf...');
+		if (targetPath === '/') return t(lang, 'Membuka beranda bacamu...', 'Opening your reading home...');
+		if (targetPath.startsWith('/shelf')) return t(lang, 'Menyiapkan rak bukumu...', 'Opening your bookshelf...');
+		if (targetPath.startsWith('/ai')) return t(lang, 'Menghubungkan Kutu AI...', 'Opening Kutu AI...');
 		if (targetPath.startsWith('/planner')) return t(lang, 'Memuat kalender & jadwal baca...', 'Loading calendar & reading schedule...');
 		if (targetPath.startsWith('/books/')) return t(lang, 'Membuka jurnal buku...', 'Opening book journal...');
 		if (targetPath.startsWith('/catalog')) return t(lang, 'Menjelajahi katalog buku...', 'Browsing book catalog...');

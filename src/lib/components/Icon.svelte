@@ -1,5 +1,6 @@
 <script lang="ts">
 	export type IconName =
+		| 'home'
 		| 'flame'
 		| 'zap'
 		| 'book-open'
@@ -40,6 +41,8 @@
 		| 'inbox'
 		| 'sliders'
 		| 'star'
+		| 'gemini'
+		| 'send'
 		| 'file-text';
 
 	interface Props {
@@ -67,7 +70,10 @@
 	stroke-linejoin="round"
 	aria-hidden="true"
 >
-	{#if name === 'flame'}
+	{#if name === 'home'}
+		<path d="M3 10.5 12 3l9 7.5" />
+		<path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5" />
+	{:else if name === 'flame'}
 		<path
 			d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"
 		/>
@@ -217,6 +223,15 @@
 		<polygon
 			points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
 		/>
+	{:else if name === 'gemini'}
+		<path
+			d="M12 2C13.05 7.55 16.45 10.95 22 12C16.45 13.05 13.05 16.45 12 22C10.95 16.45 7.55 13.05 2 12C7.55 10.95 10.95 7.55 12 2Z"
+			fill="currentColor"
+			stroke="none"
+		/>
+	{:else if name === 'send'}
+		<path d="M22 2 11 13" />
+		<path d="m22 2-7 20-4-9-9-4 20-7Z" />
 	{:else if name === 'file-text'}
 		<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
 		<polyline points="14 2 14 8 20 8" />

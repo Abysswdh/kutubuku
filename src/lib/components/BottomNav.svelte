@@ -29,22 +29,33 @@
 			icon: IconName;
 			label: string;
 			href: string;
+			isAi?: boolean;
 			match: (path: string) => boolean;
 		}[]
 	>([
 		{
-			id: 'journal',
-			icon: 'book-open',
-			label: t(lang, 'Jurnal', 'Journal'),
+			id: 'home',
+			icon: 'home',
+			label: t(lang, 'Beranda', 'Home'),
 			href: '/',
-			match: (path) => path === '/' || path.startsWith('/books') || path.startsWith('/catalog')
+			match: (path) => path === '/'
 		},
 		{
 			id: 'planner',
 			icon: 'calendar',
-			label: t(lang, 'Jadwal', 'Planner'),
+			label: t(lang, 'Jadwal', 'Schedule'),
 			href: '/planner',
 			match: (path) => path.startsWith('/planner')
+		},
+		{
+			id: 'shelf',
+			icon: 'library',
+			label: t(lang, 'Rak Buku', 'Bookshelf'),
+			href: '/shelf',
+			match: (path) =>
+				path.startsWith('/shelf') ||
+				path.startsWith('/books') ||
+				path.startsWith('/catalog')
 		},
 		{
 			id: 'sobat',
@@ -54,13 +65,21 @@
 			match: (path) => path.startsWith('/sobat')
 		},
 		{
-			id: 'profile',
+			id: 'you',
 			icon: 'user',
-			label: t(lang, 'Profil', 'Profile'),
+			label: t(lang, 'Kamu', 'You'),
 			href: '/profile',
 			match: (path) =>
 				path.startsWith('/profile') ||
 				Boolean(currentUserId && path === `/u/${currentUserId}`)
+		},
+		{
+			id: 'ai',
+			icon: 'gemini',
+			label: 'Kutu AI',
+			href: '/ai',
+			isAi: true,
+			match: (path) => path.startsWith('/ai')
 		},
 		{
 			id: 'settings',
@@ -102,8 +121,12 @@
 				aria-label={item.label}
 				aria-current={isActive ? 'page' : undefined}
 				class="flex h-12 w-12 items-center justify-center rounded-2xl border-2 text-xs font-extrabold tracking-wider uppercase transition-all lg:w-full lg:justify-start lg:gap-3.5 lg:px-4 {isActive
-					? 'border-accent/25 bg-accent-subtle text-accent shadow-2xs'
-					: 'border-transparent text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-900'}"
+					? item.isAi
+						? 'border-ai/30 bg-ai-subtle text-ai shadow-2xs'
+						: 'border-accent/25 bg-accent-subtle text-accent shadow-2xs'
+					: item.isAi
+						? 'border-transparent text-ai/85 hover:bg-ai-subtle/70 hover:text-ai'
+						: 'border-transparent text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-900'}"
 			>
 				<Icon name={item.icon} class="h-5 w-5 shrink-0" />
 				<span class="hidden lg:inline">{item.label}</span>
@@ -132,8 +155,12 @@
 				onclick={() => (showMore = false)}
 				aria-current={isActive ? 'page' : undefined}
 				class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-extrabold tracking-wider uppercase transition-colors {isActive
-					? 'bg-accent-subtle text-accent'
-					: 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'}"
+					? item.isAi
+						? 'bg-ai-subtle text-ai'
+						: 'bg-accent-subtle text-accent'
+					: item.isAi
+						? 'text-ai hover:bg-ai-subtle/70'
+						: 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'}"
 			>
 				<Icon name={item.icon} class="h-5 w-5 shrink-0" />
 				<span>{item.label}</span>

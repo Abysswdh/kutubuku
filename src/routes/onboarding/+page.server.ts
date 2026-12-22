@@ -1,4 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { AVATAR_COOKIE, normalizeAvatar } from '$lib/avatar';
 import { completeUserOnboarding } from '$lib/server/auth';
 import { addExistingCatalogBookToShelf, fetchVerifiedCatalog } from '$lib/server/catalog';
 import { getDb } from '$lib/server/db';
@@ -33,13 +34,14 @@ export const load: PageServerLoad = async ({ locals }) => {
 };
 
 export const actions: Actions = {
-	complete: async ({ request, locals }) => {
+	complete: async ({ request, locals, cookies, url }) => {
 		if (!locals.user) {
 			redirect(303, '/auth');
 		}
 
 		const data = await request.formData();
 		const userName = String(data.get('userName') ?? '').trim();
+		const avatar = normalizeAvatar(String(data.get('avatar') ?? 'reading').trim());
 		const timezone = String(data.get('timezone') ?? 'Asia/Jakarta').trim();
 		const rawMaxConcurrent = Number(data.get('maxConcurrentBooks') ?? 3);
 		const maxConcurrentBooks = Number.isFinite(rawMaxConcurrent)
@@ -124,6 +126,14 @@ export const actions: Actions = {
 				maxConcurrentBooks,
 				targetBooks,
 				targetPages
+			});
+
+			cookies.set(AVATAR_COOKIE, avatar, {
+				path: '/',
+				httpOnly: false,
+				sameSite: 'lax',
+				secure: url.protocol === 'https:',
+				maxAge: 60 * 60 * 24 * 365
 			});
 
 			const activeScheduledBookIds: string[] = [];

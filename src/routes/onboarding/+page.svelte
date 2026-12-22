@@ -3,9 +3,11 @@
 	import { fly } from 'svelte/transition';
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
+	import { AVATAR_OPTIONS, normalizeAvatar, type AvatarId } from '$lib/avatar';
 	import {
 		GEMINI_STUDIO_URL,
 		clearStoredGeminiKey,
+		generateScheduleAdvice,
 		getStoredGeminiKey,
 		saveStoredGeminiKey,
 		testGeminiKey
@@ -16,6 +18,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import LoadingOverlay from '$lib/components/LoadingOverlay.svelte';
 	import Mascot, { type MascotMood } from '$lib/components/Mascot.svelte';
+	import UserAvatar from '$lib/components/UserAvatar.svelte';
 	import type { PageProps } from './$types';
 
 	interface SelectedShelfBook {
@@ -31,7 +34,7 @@
 
 	let { data, form }: PageProps = $props();
 
-	const TOTAL_STEPS = 8;
+	const TOTAL_STEPS = 9;
 	const MAX_ONBOARDING_BOOKS = 12;
 
 	let lang = $derived<Lang>(page.data.lang === 'en' ? 'en' : 'id');
@@ -45,21 +48,24 @@
 	let userName = $state('');
 	let timezone = $state('Asia/Jakarta');
 
-	// Step 2: Max Concurrent Books
+	// Step 2: Profile Picture (Kutu SVG Avatar)
+	let selectedAvatar = $state<AvatarId>('reading');
+
+	// Step 3: Max Concurrent Books
 	let maxConcurrentBooks = $state(3);
 
-	// Step 3: Annual Reading Challenge
+	// Step 4: Annual Reading Challenge
 	let targetBooks = $state(12);
 	let targetPages = $state(3600);
 	let showCustomGoal = $state(false);
 
-	// Step 4: Preferred Reading Days (ISO 1..7)
+	// Step 5: Preferred Reading Days (ISO 1..7)
 	let preferredDays = $state<number[]>([1, 2, 3, 4, 5]);
 
-	// Step 5: Daily Pace Target
+	// Step 6: Daily Pace Target
 	let dailyPagesTarget = $state(20);
 
-	// Step 6: Multi-Book Starter Shelf (Catalog + Custom)
+	// Step 7: Multi-Book Starter Shelf (Catalog + Custom)
 	let bookMode = $state<'catalog' | 'custom'>('catalog');
 	let catalogQuery = $state('');
 	let selectedBooks = $state<SelectedShelfBook[]>([]);
@@ -70,16 +76,24 @@
 	let customCurrentPage = $state('0');
 	let customSeq = $state(1);
 
-	// Step 7: Optional Gemini BYOK (stored strictly in browser localStorage)
+	// Step 8: Optional Gemini BYOK (stored strictly in browser localStorage)
 	let geminiKeyInput = $state('');
 	let showGeminiKey = $state(false);
 	let testingGemini = $state(false);
 	let geminiStatus = $state<{ ok: boolean; message: string } | null>(null);
 	let geminiConnected = $state(false);
 
+	// Step 9: Live AI preview on Overview
+	let loadingAiPreview = $state(false);
+	let aiPreview = $state<{ summary: string; tips: string[] } | null>(null);
+	let aiPreviewError = $state<string | null>(null);
+
 	onMount(() => {
 		if (!userName && data.user.userName) {
 			userName = data.user.userName;
+		}
+		if (page.data.avatar) {
+			selectedAvatar = normalizeAvatar(page.data.avatar);
 		}
 		if (data.catalogBooks.length === 0) {
 			bookMode = 'custom';
@@ -101,12 +115,13 @@
 
 	let mascotMood = $derived.by<MascotMood>(() => {
 		if (step === 1) return 'waving';
-		if (step === 2) return 'thinking';
-		if (step === 3) return 'excited';
-		if (step === 4) return 'thinking';
-		if (step === 5) return 'focus';
-		if (step === 6) return selectedBooks.length > 0 ? 'excited' : 'reading';
-		if (step === 7) return geminiConnected ? 'cheering' : 'excited';
+		if (step === 2) return selectedAvatar === 'initials' ? 'excited' : selectedAvatar;
+		if (step === 3) return 'thinking';
+		if (step === 4) return 'excited';
+		if (step === 5) return 'thinking';
+		if (step === 6) return 'focus';
+		if (step === 7) return selectedBooks.length > 0 ? 'excited' : 'reading';
+		if (step === 8) return geminiConnected ? 'cheering' : 'excited';
 		return 'cheering';
 	});
 
@@ -117,44 +132,50 @@
 			case 2:
 				return t(
 					lang,
+					'Pilih foto profil Kutumu! Bisa diganti kapan saja di Pengaturan.',
+					'Pick your Kutu profile picture! You can change it anytime in Settings.'
+				);
+			case 3:
+				return t(
+					lang,
 					'Biasanya kamu nyaman baca berapa buku sekaligus?',
 					'How many books do you like reading at the same time?'
 				);
-			case 3:
+			case 4:
 				return t(
 					lang,
 					`Di ${data.currentYear}, target bacamu seberapa rutin?`,
 					`What pace feels realistic for your ${data.currentYear} reading goal?`
 				);
-			case 4:
+			case 5:
 				return t(
 					lang,
 					'Hari apa saja kamu biasanya sempat membaca?',
 					'Which days of the week can you usually make time to read?'
 				);
-			case 5:
+			case 6:
 				return t(
 					lang,
 					'Sekali duduk, biasanya kuat baca berapa halaman?',
 					'About how many pages feel comfortable in one reading day?'
 				);
-			case 6:
-				return t(
-					lang,
-					'Buku apa saja yang sedang kamu baca atau punya di rak? Pilih lebih dari satu juga boleh!',
-					'Which books are you reading or keeping on your shelf? Feel free to pick more than one!'
-				);
 			case 7:
 				return t(
 					lang,
-					'Mau aktifkan Kutu AI? Gratis pakai Gemini API Key pribadimu — boleh dilewati dulu!',
-					'Want to enable Kutu AI? Free with your own Gemini API key — totally optional!'
+					'Buku apa saja yang sedang kamu baca atau punya di rak? Boleh pilih lebih dari satu!',
+					'Which books are you reading or keeping on your shelf? Feel free to pick more than one!'
+				);
+			case 8:
+				return t(
+					lang,
+					'Mau aktifkan Kutu AI? Gratis pakai Gemini API Key pribadimu, boleh dilewati dulu.',
+					'Want to enable Kutu AI? Free with your own Gemini API key, totally optional.'
 				);
 			default:
 				return t(
 					lang,
-					'Beres! Kutu sudah susun rak & rotasi jadwal bacamu.',
-					'All set! Kutu organized your starter shelf and reading rotation.'
+					'Cek dulu ringkasan sistem & rencana bacamu sebelum kita mulai!',
+					'Review what Kutubuku and Kutu AI will set up for you before we begin!'
 				);
 		}
 	});
@@ -332,8 +353,8 @@
 
 	let canProceed = $derived.by(() => {
 		if (step === 1) return userName.trim().length >= 2;
-		if (step === 3) return targetBooks >= 1 && targetPages >= 100;
-		if (step === 4) return preferredDays.length >= 1;
+		if (step === 4) return targetBooks >= 1 && targetPages >= 100;
+		if (step === 5) return preferredDays.length >= 1;
 		return true;
 	});
 
@@ -433,14 +454,43 @@
 		geminiKeyInput = '';
 		geminiConnected = false;
 		geminiStatus = null;
+		aiPreview = null;
+		aiPreviewError = null;
+	}
+
+	async function handlePreviewAiAdvice() {
+		const key = getStoredGeminiKey() || geminiKeyInput.trim();
+		if (!key || scheduledPreview.length === 0 || loadingAiPreview) return;
+		loadingAiPreview = true;
+		aiPreviewError = null;
+		try {
+			const res = await generateScheduleAdvice({
+				apiKey: key,
+				books: scheduledPreview.map((s) => ({
+					title: s.book.title,
+					remainingPages: s.remaining,
+					targetPagesPerDay: dailyPagesTarget,
+					daysPerWeek: s.assignedDays.length,
+					targetFinishDate: s.formattedDate
+				})),
+				lang
+			});
+			if (!res.ok) {
+				aiPreviewError = res.error ?? t(lang, 'Gagal memuat pratinjau Kutu AI.', 'Failed to load Kutu AI preview.');
+				return;
+			}
+			aiPreview = { summary: res.summary, tips: res.tips };
+		} finally {
+			loadingAiPreview = false;
+		}
 	}
 
 	function nextStep() {
 		if (!canProceed || step >= TOTAL_STEPS) return;
-		if (step === 6 && bookMode === 'custom' && customTitle.trim().length > 0) {
+		if (step === 7 && bookMode === 'custom' && customTitle.trim().length > 0) {
 			addCustomBook();
 		}
-		if (step === 7) {
+		if (step === 8) {
 			const trimmed = geminiKeyInput.trim();
 			if (trimmed.length >= 20) {
 				saveStoredGeminiKey(trimmed);
@@ -477,12 +527,12 @@
 		customPages = '250';
 		customCurrentPage = '0';
 		direction = 1;
-		step = 7;
+		step = 8;
 	}
 </script>
 
 <svelte:head>
-	<title>{t(lang, 'Mulai — Kutubuku', 'Get Started — Kutubuku')}</title>
+	<title>{t(lang, 'Mulai | Kutubuku', 'Get Started | Kutubuku')}</title>
 </svelte:head>
 
 <LoadingOverlay
@@ -491,66 +541,74 @@
 	message={t(lang, 'Menyiapkan rak & rotasi jadwal bacamu...', 'Setting up your shelf & reading rotation...')}
 />
 
-<div class="space-y-6">
-	<!-- Duolingo-Style Top Progress Header -->
-	<div class="flex items-center gap-3.5">
+<div class="space-y-4">
+	<!-- Top Progress Header (Harmonized Scale) -->
+	<div class="flex items-center gap-3">
 		{#if step > 1}
 			<button
 				type="button"
 				onclick={prevStep}
 				aria-label={t(lang, 'Langkah sebelumnya', 'Previous step')}
-				class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border-2 border-zinc-200 bg-white text-zinc-600 transition hover:bg-zinc-50 hover:text-zinc-900"
+				class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 transition hover:bg-zinc-50 hover:text-zinc-900"
 			>
 				<Icon name="arrow-left" class="h-4 w-4" />
 			</button>
 		{:else}
-			<img src="/brand/logo-mark-teal.svg" alt="Kutubuku" class="h-9 w-9 shrink-0" />
+			<img src="/brand/logo-mark-teal.svg" alt="Kutubuku" class="h-8 w-8 shrink-0" />
 		{/if}
 
-		<div class="h-3.5 flex-1 overflow-hidden rounded-full bg-zinc-200/90">
+		<div class="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-200/90">
 			<div
-				class="h-full rounded-full bg-gradient-to-r from-teal-600 to-emerald-500 transition-all duration-300 ease-out"
+				class="h-full rounded-full transition-all duration-300 ease-out {step === 8
+					? 'bg-gradient-to-r from-blue-600 to-sky-500'
+					: 'bg-gradient-to-r from-teal-600 to-emerald-500'}"
 				style="width: {progressPercent}%"
 			></div>
 		</div>
 
-		<span class="shrink-0 text-xs font-extrabold text-zinc-400 tabular-nums">
+		<span class="shrink-0 text-[11px] font-extrabold text-zinc-400 tabular-nums">
 			{step}/{TOTAL_STEPS}
 		</span>
 	</div>
 
-	<!-- Kutu + Friendly Speech Bubble -->
+	<!-- Kutu + Friendly Speech Bubble (Consistent App Scale) -->
 	{#if step === TOTAL_STEPS}
-		<div class="flex flex-col items-center gap-3 pt-1 text-center">
-			<Mascot mood={mascotMood} size="xl" label="Kutu" />
-			<div class="relative w-full rounded-2xl border-2 border-zinc-200 bg-white px-5 py-4 shadow-2xs">
+		<div class="flex flex-col items-center gap-2 pt-0.5 text-center">
+			<Mascot mood={mascotMood} size="md" label="Kutu" />
+			<div class="relative w-full rounded-2xl border border-zinc-200/90 bg-white px-4 py-3 shadow-2xs">
 				<div
-					class="absolute -top-2 left-1/2 h-3.5 w-3.5 -translate-x-1/2 rotate-45 border-t-2 border-l-2 border-zinc-200 bg-white"
+					class="absolute -top-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-t border-l border-zinc-200/90 bg-white"
 					aria-hidden="true"
 				></div>
-				<p class="relative text-base font-extrabold leading-snug text-zinc-900 sm:text-lg">
+				<p class="relative text-sm font-extrabold leading-snug text-zinc-900">
 					{kutuPrompt}
 				</p>
 			</div>
 		</div>
 	{:else}
-		<div class="flex items-center gap-3.5 pt-1 sm:gap-5">
+		<div class="flex items-center gap-3 pt-0.5">
 			<div class="shrink-0">
-				<Mascot mood={mascotMood} size="lg" class="w-24 sm:w-36" label="Kutu" />
+				<Mascot mood={mascotMood} size="sm" class="w-20 sm:w-24" label="Kutu" />
 			</div>
-			<div class="relative flex-1 rounded-2xl border-2 border-zinc-200 bg-white px-4 py-4 shadow-2xs sm:px-5 sm:py-4.5">
+			<div
+				class="relative flex-1 rounded-2xl border px-4 py-3 shadow-2xs {step === 8
+					? 'border-ai-muted bg-ai-subtle'
+					: 'border-zinc-200/90 bg-white'}"
+			>
 				<div
-					class="absolute top-1/2 -left-2 h-3.5 w-3.5 -translate-y-1/2 rotate-45 border-b-2 border-l-2 border-zinc-200 bg-white"
+					class="absolute top-1/2 -left-1.5 h-3 w-3 -translate-y-1/2 rotate-45 border-b border-l {step === 8
+						? 'border-ai-muted bg-ai-subtle'
+						: 'border-zinc-200/90 bg-white'}"
 					aria-hidden="true"
 				></div>
-				<p class="relative text-base font-extrabold leading-snug text-zinc-900 sm:text-lg">
+				<p class="relative text-sm font-extrabold leading-snug {step === 8 ? 'text-ai-text' : 'text-zinc-900'}">
 					{kutuPrompt}
 				</p>
 			</div>
 		</div>
 	{/if}
 
-	<!-- Single Native Form (Submits All Steps Cleanly on Step 7) -->
+	<!-- Single Native Form (Submits All Steps Cleanly on Step 9) -->
 	<form
 		method="POST"
 		action="?/complete"
@@ -561,10 +619,13 @@
 			}
 			submitting = true;
 		}}
-		class="relative rounded-3xl border-2 border-zinc-200/90 bg-white p-6 shadow-sm sm:p-8"
+		class="relative rounded-3xl border bg-white p-5 shadow-xs sm:p-6 {step === 8
+			? 'border-ai-muted'
+			: 'border-zinc-200/90'}"
 	>
 		<!-- Always-present hidden form values across all steps -->
 		<input type="hidden" name="userName" value={userName} />
+		<input type="hidden" name="avatar" value={selectedAvatar} />
 		<input type="hidden" name="timezone" value={timezone} />
 		<input type="hidden" name="maxConcurrentBooks" value={maxConcurrentBooks} />
 		<input type="hidden" name="targetBooks" value={targetBooks} />
@@ -574,18 +635,18 @@
 		<input type="hidden" name="selectedBooksJson" value={selectedBooksJson} />
 
 		{#if form?.error}
-			<div class="mb-5 flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-red-700">
+			<div class="mb-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
 				<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
 				<span>{form.error}</span>
 			</div>
 		{/if}
 
 		{#key step}
-			<div in:fly={{ x: direction * 24, duration: 210 }} class="space-y-5">
+			<div in:fly={{ x: direction * 20, duration: 190 }} class="space-y-4">
 				<!-- STEP 1: NAME -->
 				{#if step === 1}
-					<div class="space-y-4">
-						<label class="block space-y-2">
+					<div class="space-y-3">
+						<label class="block space-y-1.5">
 							<span class="text-xs font-extrabold text-zinc-500 uppercase tracking-wider">
 								{t(lang, 'Nama Panggilan', 'Display Name')}
 							</span>
@@ -602,58 +663,97 @@
 										nextStep();
 									}
 								}}
-								class="w-full rounded-2xl border-2 border-zinc-200 bg-zinc-50 px-5 py-4 text-lg font-extrabold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+								class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
 							/>
 						</label>
 
-						<div class="flex items-center justify-between rounded-2xl border border-zinc-200/80 bg-zinc-50 px-4 py-3 text-xs font-semibold text-zinc-500 sm:text-sm">
-							<span class="inline-flex items-center gap-2">
-								<Icon name="globe" class="h-4 w-4 text-accent" />
+						<div class="flex items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2.5 text-xs font-semibold text-zinc-500">
+							<span class="inline-flex items-center gap-1.5">
+								<Icon name="globe" class="h-3.5 w-3.5 text-accent" />
 								{t(lang, 'Zona waktu otomatis', 'Auto-detected timezone')}
 							</span>
 							<span class="font-extrabold text-zinc-800">{timezone}</span>
 						</div>
 					</div>
 
-				<!-- STEP 2: CONCURRENT BOOKS -->
+				<!-- STEP 2: PROFILE PICTURE (ALL KUTU SVGs + INITIALS) -->
 				{:else if step === 2}
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+					<div class="space-y-3.5">
+						<div class="flex items-center gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-3">
+							<UserAvatar avatar={selectedAvatar} userName={userName || 'KB'} size="md" />
+							<div class="min-w-0">
+								<div class="truncate text-sm font-black text-zinc-900">
+									{userName.trim() || t(lang, 'Pembaca Kutubuku', 'Kutubuku Reader')}
+								</div>
+								<div class="text-xs font-semibold text-zinc-500">
+									{t(lang, 'Pratinjau foto profilmu', 'Your profile picture preview')}
+								</div>
+							</div>
+						</div>
+
+						<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+							{#each AVATAR_OPTIONS as opt (opt.id)}
+								{@const picked = selectedAvatar === opt.id}
+								<button
+									type="button"
+									onclick={() => (selectedAvatar = opt.id)}
+									class="relative flex flex-col items-center gap-1.5 rounded-2xl border-2 p-2.5 text-center transition {picked
+										? 'border-accent bg-accent-subtle text-accent-text shadow-2xs'
+										: 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50'}"
+								>
+									{#if picked}
+										<span class="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white">
+											<Icon name="check" class="h-2.5 w-2.5" strokeWidth={3} />
+										</span>
+									{/if}
+									<UserAvatar avatar={opt.id} userName={userName || 'KB'} size="sm" />
+									<span class="text-[11px] font-extrabold leading-tight">
+										{lang === 'id' ? opt.labelId : opt.labelEn}
+									</span>
+								</button>
+							{/each}
+						</div>
+					</div>
+
+				<!-- STEP 3: CONCURRENT BOOKS -->
+				{:else if step === 3}
+					<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 						{#each concurrentOptions as opt (opt.count)}
 							{@const selected = maxConcurrentBooks === opt.count}
 							<button
 								type="button"
 								onclick={() => (maxConcurrentBooks = opt.count)}
-								class="flex w-full items-start justify-between gap-3 rounded-2xl border-2 p-4 text-left transition-all sm:p-5 {selected
+								class="flex w-full items-start justify-between gap-2.5 rounded-2xl border-2 p-3.5 text-left transition-all {selected
 									? 'border-accent bg-accent-subtle text-accent-text shadow-2xs'
 									: 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50'}"
 							>
 								<div class="min-w-0">
-									<div class="flex flex-wrap items-center gap-2">
-										<span class="text-base font-black">{opt.title}</span>
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span class="text-sm font-black">{opt.title}</span>
 										{#if opt.badge}
-											<span class="rounded-md bg-accent px-2 py-0.5 text-[10px] font-extrabold text-white">
+											<span class="rounded-md bg-accent px-1.5 py-0.5 text-[10px] font-extrabold text-white">
 												{opt.badge}
 											</span>
 										{/if}
 									</div>
-									<p class="mt-1 text-xs font-medium leading-relaxed opacity-80">{opt.desc}</p>
+									<p class="mt-0.5 text-xs font-medium leading-relaxed opacity-75">{opt.desc}</p>
 								</div>
 								<span
-									class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 {selected
+									class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 {selected
 										? 'border-accent bg-accent text-white'
 										: 'border-zinc-300 bg-white'}"
 								>
 									{#if selected}
-										<Icon name="check" class="h-3.5 w-3.5" strokeWidth={2.8} />
+										<Icon name="check" class="h-3 w-3" strokeWidth={2.8} />
 									{/if}
 								</span>
 							</button>
 						{/each}
 					</div>
 
-				<!-- STEP 3: ANNUAL GOAL -->
-				{:else if step === 3}
-					<div class="space-y-3">
+				<!-- STEP 4: ANNUAL GOAL -->
+				{:else if step === 4}
+					<div class="space-y-2.5">
 						{#each goalPresets as preset (preset.books)}
 							{@const selected = targetBooks === preset.books && !showCustomGoal}
 							<button
@@ -663,29 +763,29 @@
 									targetPages = preset.pages;
 									showCustomGoal = false;
 								}}
-								class="flex w-full items-center justify-between gap-3 rounded-2xl border-2 px-5 py-4 text-left transition-all sm:py-4.5 {selected
+								class="flex w-full items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3 text-left transition-all {selected
 									? 'border-accent bg-accent-subtle text-accent-text shadow-2xs'
 									: 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50'}"
 							>
 								<div class="min-w-0">
-									<div class="flex flex-wrap items-center gap-2">
-										<span class="text-base font-black">{preset.label}</span>
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span class="text-sm font-black">{preset.label}</span>
 										<span class="text-xs font-extrabold opacity-80">· {preset.books} {t(lang, 'buku', 'books')}</span>
 										{#if preset.badge}
-											<span class="rounded-md bg-reward px-2 py-0.5 text-[10px] font-extrabold text-white">
+											<span class="rounded-md bg-reward px-1.5 py-0.5 text-[10px] font-extrabold text-white">
 												{preset.badge}
 											</span>
 										{/if}
 									</div>
-									<p class="mt-0.5 text-xs font-medium opacity-75 sm:text-sm">{preset.desc}</p>
+									<p class="mt-0.5 text-xs font-medium opacity-75">{preset.desc}</p>
 								</div>
 								<span
-									class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 {selected
+									class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 {selected
 										? 'border-accent bg-accent text-white'
 										: 'border-zinc-300 bg-white'}"
 								>
 									{#if selected}
-										<Icon name="check" class="h-3.5 w-3.5" strokeWidth={2.8} />
+										<Icon name="check" class="h-3 w-3" strokeWidth={2.8} />
 									{/if}
 								</span>
 							</button>
@@ -694,7 +794,7 @@
 						<button
 							type="button"
 							onclick={() => (showCustomGoal = !showCustomGoal)}
-							class="w-full py-1.5 text-center text-xs font-extrabold text-accent hover:underline"
+							class="w-full py-1 text-center text-xs font-extrabold text-accent hover:underline"
 						>
 							{showCustomGoal
 								? t(lang, 'Sembunyikan angka manual', 'Hide custom numbers')
@@ -702,44 +802,44 @@
 						</button>
 
 						{#if showCustomGoal}
-							<div class="grid grid-cols-2 gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 p-4">
+							<div class="grid grid-cols-2 gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 p-3.5">
 								<label class="block space-y-1">
-									<span class="text-xs font-extrabold text-zinc-600">{t(lang, 'Buku / tahun', 'Books / year')}</span>
+									<span class="text-[11px] font-extrabold text-zinc-600">{t(lang, 'Buku / tahun', 'Books / year')}</span>
 									<input
 										type="number"
 										min="1"
 										max="365"
 										bind:value={targetBooks}
-										class="w-full rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2.5 text-sm font-bold text-zinc-900 focus:border-accent focus:outline-none"
+										class="w-full rounded-xl border-2 border-zinc-200 bg-white px-3 py-2 text-sm font-bold text-zinc-900 focus:border-accent focus:outline-none"
 									/>
 								</label>
 								<label class="block space-y-1">
-									<span class="text-xs font-extrabold text-zinc-600">{t(lang, 'Halaman / tahun', 'Pages / year')}</span>
+									<span class="text-[11px] font-extrabold text-zinc-600">{t(lang, 'Halaman / tahun', 'Pages / year')}</span>
 									<input
 										type="number"
 										min="100"
 										step="1"
 										bind:value={targetPages}
-										class="w-full rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2.5 text-sm font-bold text-zinc-900 focus:border-accent focus:outline-none"
+										class="w-full rounded-xl border-2 border-zinc-200 bg-white px-3 py-2 text-sm font-bold text-zinc-900 focus:border-accent focus:outline-none"
 									/>
 								</label>
 							</div>
 							{#if targetBooks < 1 || targetPages < 100}
-								<p class="text-xs font-bold text-amber-700">
+								<p class="text-[11px] font-bold text-amber-700">
 									{t(lang, 'Minimal 1 buku dan 100 halaman per tahun.', 'Minimum 1 book and 100 pages per year.')}
 								</p>
 							{/if}
 						{/if}
 					</div>
 
-				<!-- STEP 4: PREFERRED READING DAYS -->
-				{:else if step === 4}
-					<div class="space-y-5">
+				<!-- STEP 5: PREFERRED READING DAYS -->
+				{:else if step === 5}
+					<div class="space-y-4">
 						<div class="flex flex-wrap gap-2">
 							<button
 								type="button"
 								onclick={() => (preferredDays = [1, 2, 3, 4, 5, 6, 7])}
-								class="rounded-xl border-2 px-3.5 py-2 text-xs font-extrabold transition {preferredDays.length === 7
+								class="rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition {preferredDays.length === 7
 									? 'border-accent bg-accent-subtle text-accent-text'
 									: 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'}"
 							>
@@ -748,7 +848,7 @@
 							<button
 								type="button"
 								onclick={() => (preferredDays = [1, 2, 3, 4, 5])}
-								class="rounded-xl border-2 px-3.5 py-2 text-xs font-extrabold transition {preferredDays.join(',') === '1,2,3,4,5'
+								class="rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition {preferredDays.join(',') === '1,2,3,4,5'
 									? 'border-accent bg-accent-subtle text-accent-text'
 									: 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'}"
 							>
@@ -757,7 +857,7 @@
 							<button
 								type="button"
 								onclick={() => (preferredDays = [6, 7])}
-								class="rounded-xl border-2 px-3.5 py-2 text-xs font-extrabold transition {preferredDays.join(',') === '6,7'
+								class="rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition {preferredDays.join(',') === '6,7'
 									? 'border-accent bg-accent-subtle text-accent-text'
 									: 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'}"
 							>
@@ -765,13 +865,13 @@
 							</button>
 						</div>
 
-						<div class="grid grid-cols-7 gap-2">
+						<div class="grid grid-cols-7 gap-1.5">
 							{#each weekDayOptions as opt (opt.day)}
 								{@const active = preferredDays.includes(opt.day)}
 								<button
 									type="button"
 									onclick={() => toggleDay(opt.day)}
-									class="flex flex-col items-center justify-center rounded-2xl border-2 py-4 text-xs font-extrabold transition-all sm:py-5 sm:text-sm {active
+									class="flex flex-col items-center justify-center rounded-xl border-2 py-3 text-xs font-extrabold transition-all {active
 										? 'border-accent bg-accent text-white shadow-2xs'
 										: 'border-zinc-200 bg-zinc-50 text-zinc-500 hover:border-zinc-300'}"
 								>
@@ -780,7 +880,7 @@
 							{/each}
 						</div>
 
-						<p class="text-center text-xs font-semibold text-zinc-500 sm:text-sm">
+						<p class="text-center text-xs font-semibold text-zinc-500">
 							{t(
 								lang,
 								`Kamu memilih ${preferredDays.length} hari baca per minggu.`,
@@ -789,44 +889,44 @@
 						</p>
 					</div>
 
-				<!-- STEP 5: DAILY PACE -->
-				{:else if step === 5}
-					<div class="space-y-4">
-						<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+				<!-- STEP 6: DAILY PACE -->
+				{:else if step === 6}
+					<div class="space-y-3">
+						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 							{#each paceOptions as opt (opt.pages)}
 								{@const selected = dailyPagesTarget === opt.pages}
 								<button
 									type="button"
 									onclick={() => (dailyPagesTarget = opt.pages)}
-									class="flex w-full items-start justify-between gap-3 rounded-2xl border-2 p-4 text-left transition-all sm:p-5 {selected
+									class="flex w-full items-start justify-between gap-2.5 rounded-2xl border-2 p-3.5 text-left transition-all {selected
 										? 'border-accent bg-accent-subtle text-accent-text shadow-2xs'
 										: 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50'}"
 								>
 									<div class="min-w-0">
-										<div class="flex flex-wrap items-center gap-2">
-											<span class="text-base font-black">{opt.label}</span>
+										<div class="flex flex-wrap items-center gap-1.5">
+											<span class="text-sm font-black">{opt.label}</span>
 											{#if opt.badge}
-												<span class="rounded-md bg-accent px-2 py-0.5 text-[10px] font-extrabold text-white">
+												<span class="rounded-md bg-accent px-1.5 py-0.5 text-[10px] font-extrabold text-white">
 													{opt.badge}
 												</span>
 											{/if}
 										</div>
-										<p class="mt-1 text-xs font-medium leading-relaxed opacity-80">{opt.hint}</p>
+										<p class="mt-0.5 text-xs font-medium leading-relaxed opacity-75">{opt.hint}</p>
 									</div>
 									<span
-										class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 {selected
+										class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 {selected
 											? 'border-accent bg-accent text-white'
 											: 'border-zinc-300 bg-white'}"
 									>
 										{#if selected}
-											<Icon name="check" class="h-3.5 w-3.5" strokeWidth={2.8} />
+											<Icon name="check" class="h-3 w-3" strokeWidth={2.8} />
 										{/if}
 									</span>
 								</button>
 							{/each}
 						</div>
 
-						<div class="rounded-2xl bg-zinc-50 px-4 py-3 text-center text-xs font-bold text-zinc-600 sm:text-sm">
+						<div class="rounded-xl bg-zinc-50 px-3.5 py-2 text-center text-xs font-bold text-zinc-500">
 							{t(
 								lang,
 								`Estimasi mingguan: ~${dailyPagesTarget * preferredDays.length} halaman / minggu`,
@@ -835,15 +935,14 @@
 						</div>
 					</div>
 
-				<!-- STEP 6: MULTI-BOOK STARTER SHELF BUILDER -->
-				{:else if step === 6}
-					<div class="space-y-4">
-						<!-- Live Starter Shelf List -->
+				<!-- STEP 7: MULTI-BOOK STARTER SHELF BUILDER -->
+				{:else if step === 7}
+					<div class="space-y-3.5">
 						{#if selectedBooks.length > 0}
-							<div class="rounded-2xl border-2 border-teal-200 bg-teal-50/50 p-3.5 sm:p-4 space-y-3">
+							<div class="rounded-2xl border border-teal-200 bg-teal-50/50 p-3 space-y-2.5">
 								<div class="flex flex-wrap items-center justify-between gap-2">
 									<span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-900">
-										<Icon name="library" class="h-4 w-4 text-accent" />
+										<Icon name="library" class="h-3.5 w-3.5 text-accent" />
 										{t(
 											lang,
 											`Rak Awalmu (${selectedBooks.length} buku)`,
@@ -859,16 +958,16 @@
 									</span>
 								</div>
 
-								<div class="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+								<div class="space-y-2 max-h-48 overflow-y-auto pr-0.5">
 									{#each selectedBooks as book, idx (book.key)}
 										{@const isReading = idx < maxConcurrentBooks}
-										<div class="flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-2xs">
+										<div class="flex items-center gap-2.5 rounded-xl border border-zinc-200/90 bg-white p-2 shadow-2xs">
 											<BookCover title={book.title} author={book.author} genre={book.genre} size="sm" />
 											<div class="min-w-0 flex-1">
 												<div class="flex flex-wrap items-center gap-1.5">
 													<span class="truncate text-xs font-extrabold text-zinc-900">{book.title}</span>
 													<span
-														class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold {isReading
+														class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold {isReading
 															? 'bg-emerald-100 text-emerald-800'
 															: 'bg-amber-100 text-amber-800'}"
 													>
@@ -893,7 +992,7 @@
 													value={book.currentPage}
 													oninput={(e) => updateBookCurrentPage(book.key, e.currentTarget.value)}
 													aria-label={t(lang, `Halaman saat ini untuk ${book.title}`, `Current page for ${book.title}`)}
-													class="w-16 rounded-lg border-2 border-zinc-200 bg-zinc-50 px-2 py-1 text-center text-xs font-extrabold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+													class="w-14 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-center text-xs font-extrabold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
 												/>
 											</label>
 
@@ -901,33 +1000,22 @@
 												type="button"
 												onclick={() => removeSelectedBook(book.key)}
 												aria-label={t(lang, `Hapus ${book.title}`, `Remove ${book.title}`)}
-												class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+												class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
 											>
-												<Icon name="x" class="h-4 w-4" />
+												<Icon name="x" class="h-3.5 w-3.5" />
 											</button>
 										</div>
 									{/each}
 								</div>
-
-								{#if plannedBooks.length > 0}
-									<p class="text-[11px] font-semibold text-teal-800">
-										{t(
-											lang,
-											`${maxConcurrentBooks} buku pertama langsung dibuatkan jadwal rotasi mingguan, sisanya masuk daftar Rencana.`,
-											`Your first ${maxConcurrentBooks} books get an automatic rotated weekly schedule; the rest are saved as Planned.`
-										)}
-									</p>
-								{/if}
 							</div>
 						{/if}
 
-						<!-- Catalog vs Custom Switcher -->
 						{#if data.catalogBooks.length > 0}
 							<div class="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-100 p-1 text-xs font-extrabold">
 								<button
 									type="button"
 									onclick={() => (bookMode = 'catalog')}
-									class="rounded-lg py-2.5 transition {bookMode === 'catalog'
+									class="rounded-lg py-2 transition {bookMode === 'catalog'
 										? 'bg-white text-zinc-900 shadow-2xs'
 										: 'text-zinc-500 hover:text-zinc-700'}"
 								>
@@ -936,7 +1024,7 @@
 								<button
 									type="button"
 									onclick={() => (bookMode = 'custom')}
-									class="rounded-lg py-2.5 transition {bookMode === 'custom'
+									class="rounded-lg py-2 transition {bookMode === 'custom'
 										? 'bg-white text-zinc-900 shadow-2xs'
 										: 'text-zinc-500 hover:text-zinc-700'}"
 								>
@@ -954,13 +1042,13 @@
 									type="search"
 									bind:value={catalogQuery}
 									placeholder={t(lang, 'Cari buku terverifikasi (klik untuk pilih banyak)...', 'Search verified books (click to select multiple)...')}
-									class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 py-2.5 pr-3.5 pl-10 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none sm:text-sm"
+									class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 py-2 pr-3 pl-9 text-xs font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
 								/>
 							</div>
 
-							<div class="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
+							<div class="grid max-h-56 grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
 								{#if filteredCatalog.length === 0}
-									<div class="col-span-full rounded-2xl border border-dashed border-zinc-200 bg-zinc-50 p-5 text-center space-y-2">
+									<div class="col-span-full rounded-2xl border border-dashed border-zinc-200 bg-zinc-50 p-4 text-center space-y-1.5">
 										<p class="text-xs font-bold text-zinc-500">
 											{t(lang, 'Tidak ditemukan di katalog terverifikasi.', 'Not found in verified catalog.')}
 										</p>
@@ -983,7 +1071,7 @@
 											type="button"
 											onclick={() => toggleCatalogBook(item)}
 											disabled={!picked && selectedBooks.length >= MAX_ONBOARDING_BOOKS}
-											class="flex w-full items-center gap-3 rounded-2xl border-2 p-2.5 text-left transition disabled:opacity-45 {picked
+											class="flex w-full items-center gap-2.5 rounded-2xl border-2 p-2.5 text-left transition disabled:opacity-45 {picked
 												? 'border-accent bg-accent-subtle'
 												: 'border-zinc-200 bg-white hover:border-zinc-300'}"
 										>
@@ -996,12 +1084,12 @@
 												</div>
 											</div>
 											<span
-												class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 {picked
+												class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 {picked
 													? 'border-accent bg-accent text-white'
 													: 'border-zinc-300 bg-white'}"
 											>
 												{#if picked}
-													<Icon name="check" class="h-3.5 w-3.5" strokeWidth={2.8} />
+													<Icon name="check" class="h-3 w-3" strokeWidth={2.8} />
 												{/if}
 											</span>
 										</button>
@@ -1009,14 +1097,14 @@
 								{/if}
 							</div>
 						{:else}
-							<div class="space-y-3 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4">
+							<div class="space-y-2.5 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-3.5">
 								<input
 									type="text"
 									bind:value={customTitle}
 									placeholder={t(lang, 'Judul buku (mis. Filosofi Teras)', 'Book title (e.g. Atomic Habits)')}
-									class="w-full rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-accent focus:outline-none"
+									class="w-full rounded-xl border-2 border-zinc-200 bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 focus:border-accent focus:outline-none"
 								/>
-								<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+								<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 									<input
 										type="text"
 										bind:value={customAuthor}
@@ -1034,7 +1122,7 @@
 										type="number"
 										min="0"
 										bind:value={customCurrentPage}
-										placeholder={t(lang, 'Halaman saat ini (0)', 'Current page (0)')}
+										placeholder={t(lang, 'Hlm saat ini (0)', 'Current pg (0)')}
 										class="w-full rounded-xl border-2 border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 focus:border-accent focus:outline-none"
 									/>
 								</div>
@@ -1044,30 +1132,29 @@
 									type="button"
 									onclick={addCustomBook}
 									disabled={!customTitle.trim() || selectedBooks.length >= MAX_ONBOARDING_BOOKS}
-									class="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-accent bg-white px-4 py-2.5 text-xs font-extrabold text-accent transition hover:bg-accent-subtle disabled:opacity-45"
+									class="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-accent bg-white px-3.5 py-2 text-xs font-extrabold text-accent transition hover:bg-accent-subtle disabled:opacity-45"
 								>
-									<Icon name="plus" class="h-4 w-4" />
+									<Icon name="plus" class="h-3.5 w-3.5" />
 									<span>{t(lang, 'Tambahkan ke Rak Awal', 'Add to Starter Shelf')}</span>
 								</button>
 							</div>
 						{/if}
 					</div>
 
-				<!-- STEP 7: OPTIONAL GEMINI BYOK -->
-				{:else if step === 7}
+				<!-- STEP 8: OPTIONAL KUTU AI (DISTINCT VIOLET/INDIGO AI PALETTE) -->
+				{:else if step === 8}
 					<div class="space-y-4">
-						<!-- Quick 3-Step Visual Guide (Drop a tutorial PNG/video in static/tutorials/ anytime) -->
-						<div class="rounded-2xl border border-teal-200/80 bg-teal-50/50 p-4 space-y-3">
+						<div class="rounded-2xl border border-ai-muted bg-ai-subtle p-4 space-y-3">
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-900">
-									<Icon name="star" class="h-4 w-4 text-accent" />
+								<span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-ai-text">
+									<Icon name="gemini" class="h-4 w-4 text-ai" />
 									{t(lang, 'Cara Dapat Gemini API Key Gratis (~1 Menit)', 'How to Get a Free Gemini API Key (~1 Min)')}
 								</span>
 								<a
 									href={GEMINI_STUDIO_URL}
 									target="_blank"
 									rel="noopener noreferrer"
-									class="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-extrabold text-white transition hover:bg-accent-hover"
+									class="inline-flex items-center gap-1 rounded-lg bg-ai px-2.5 py-1 text-[11px] font-extrabold text-white transition hover:bg-ai-hover"
 								>
 									<span>{t(lang, 'Buka Google AI Studio', 'Open Google AI Studio')}</span>
 									<Icon name="arrow-right" class="h-3 w-3" />
@@ -1075,39 +1162,38 @@
 							</div>
 
 							<ol class="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
-								<li class="rounded-xl border border-teal-200/70 bg-white p-3 space-y-1">
-									<span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent-subtle text-[11px] font-black text-accent">1</span>
+								<li class="rounded-xl border border-ai-muted bg-white p-3 space-y-1">
+									<span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-ai-subtle text-[11px] font-black text-ai">1</span>
 									<p class="font-extrabold text-zinc-900">{t(lang, 'Masuk AI Studio', 'Open AI Studio')}</p>
 									<p class="text-[11px] font-medium text-zinc-500">
 										{t(lang, 'Login pakai akun Google biasa (gratis, tanpa kartu kredit).', 'Sign in with any Google account (free, no card needed).')}
 									</p>
 								</li>
-								<li class="rounded-xl border border-teal-200/70 bg-white p-3 space-y-1">
-									<span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent-subtle text-[11px] font-black text-accent">2</span>
+								<li class="rounded-xl border border-ai-muted bg-white p-3 space-y-1">
+									<span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-ai-subtle text-[11px] font-black text-ai">2</span>
 									<p class="font-extrabold text-zinc-900">{t(lang, 'Buat API Key', 'Create API Key')}</p>
 									<p class="text-[11px] font-medium text-zinc-500">
 										{t(lang, 'Klik "Create API key" lalu salin kode yang diawali AIza...', 'Click "Create API key" and copy the code starting with AIza...')}
 									</p>
 								</li>
-								<li class="rounded-xl border border-teal-200/70 bg-white p-3 space-y-1">
-									<span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent-subtle text-[11px] font-black text-accent">3</span>
+								<li class="rounded-xl border border-ai-muted bg-white p-3 space-y-1">
+									<span class="inline-flex h-5 w-5 items-center justify-center rounded-full bg-ai-subtle text-[11px] font-black text-ai">3</span>
 									<p class="font-extrabold text-zinc-900">{t(lang, 'Tempel & Tes', 'Paste & Test')}</p>
 									<p class="text-[11px] font-medium text-zinc-500">
-										{t(lang, 'Aktifkan saran jadwal personal & tanggapan Kutu AI di catatanmu.', 'Unlock personal schedule tips & Kutu AI reading reflections.')}
+										{t(lang, 'Aktifkan saran jadwal AI & tanggapan catatan baca.', 'Unlock AI schedule coaching & reading reflections.')}
 									</p>
 								</li>
 							</ol>
-							<!-- Optional tutorial media slot: place /tutorials/gemini-guide.png or .mp4 in static/tutorials/ and render here -->
+							<!-- Optional tutorial media slot: drop /tutorials/gemini-guide.png or .mp4 into static/tutorials/ and render here -->
 						</div>
 
-						<!-- Key Input + Live Test -->
 						<div class="space-y-2.5">
 							<label for="onboarding-gemini-key" class="flex items-center justify-between text-xs font-extrabold text-zinc-700">
 								<span>{t(lang, 'Google Gemini API Key (Opsional)', 'Google Gemini API Key (Optional)')}</span>
 								{#if geminiConnected}
-									<span class="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+									<span class="inline-flex items-center gap-1 rounded-md bg-ai-subtle px-2 py-0.5 text-[10px] font-extrabold text-ai">
 										<Icon name="check" class="h-3 w-3" strokeWidth={2.8} />
-										{t(lang, 'Aktif di browser ini', 'Active in this browser')}
+										{t(lang, 'Kutu AI Aktif', 'Kutu AI Active')}
 									</span>
 								{/if}
 							</label>
@@ -1124,7 +1210,7 @@
 										geminiConnected = false;
 									}}
 									placeholder="AIzaSy..."
-									class="min-w-0 flex-1 rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm font-mono font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+									class="min-w-0 flex-1 rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs font-mono font-semibold text-zinc-900 focus:border-ai focus:bg-white focus:outline-none"
 								/>
 								<button
 									type="button"
@@ -1140,9 +1226,9 @@
 									type="button"
 									disabled={testingGemini || geminiKeyInput.trim().length < 10}
 									onclick={handleTestAndSaveGeminiKey}
-									class="inline-flex items-center gap-1.5 rounded-xl border-2 border-accent bg-accent-subtle px-3.5 py-2 text-xs font-extrabold text-accent-text transition hover:bg-teal-100 disabled:opacity-45"
+									class="inline-flex items-center gap-1.5 rounded-xl border-2 border-ai bg-ai-subtle px-3.5 py-2 text-xs font-extrabold text-ai-text transition hover:bg-ai-muted/60 disabled:opacity-45"
 								>
-									<Icon name="zap" class="h-3.5 w-3.5" />
+									<Icon name="gemini" class="h-3.5 w-3.5 text-ai" />
 									<span>
 										{testingGemini
 											? t(lang, 'Menguji koneksi...', 'Testing key...')
@@ -1164,8 +1250,8 @@
 
 							{#if geminiStatus}
 								<div
-									class="flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold {geminiStatus.ok
-										? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+									class="flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold {geminiStatus.ok
+										? 'border-ai-muted bg-ai-subtle text-ai-text'
 										: 'border-red-200 bg-red-50 text-red-700'}"
 								>
 									<Icon name={geminiStatus.ok ? 'check-circle' : 'alert-triangle'} class="h-4 w-4 shrink-0" />
@@ -1178,75 +1264,116 @@
 								<span>
 									{t(
 										lang,
-										'Kunci hanya tersimpan di browser perangkatmu (localStorage) dan tidak pernah disimpan ke database.',
-										'Your key stays only in this browser (localStorage) and is never stored in our database.'
+										'Kunci hanya tersimpan di browser perangkatmu (localStorage) dan tidak disimpan di database.',
+										'Your key stays only in this browser (localStorage), never stored in our database.'
 									)}
 								</span>
 							</p>
 						</div>
 					</div>
 
-				<!-- STEP 8: SUMMARY PAYOFF + ROTATED SCHEDULE PREVIEW -->
+				<!-- STEP 9: SYSTEM & KUTU AI OVERVIEW BEFORE CONFIRMING -->
 				{:else}
-					<div class="relative space-y-5">
+					<div class="relative space-y-4">
 						<ConfettiBurst active={true} />
 
-						<div class="grid grid-cols-2 gap-3">
-							<div class="rounded-2xl border border-zinc-200 bg-zinc-50 p-4">
-								<span class="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-zinc-400 uppercase">
-									<Icon name="trophy" class="h-4 w-4 text-reward" />
-									{t(lang, `Target ${data.currentYear}`, `${data.currentYear} Goal`)}
-								</span>
-								<div class="mt-1.5 text-lg font-black text-zinc-900">
-									{targetBooks} {t(lang, 'buku', 'books')}
+						<!-- Profile & Goal Header -->
+						<div class="flex items-center gap-3 rounded-2xl border border-zinc-200/90 bg-zinc-50 p-3.5">
+							<UserAvatar avatar={selectedAvatar} userName={userName || 'KB'} size="md" />
+							<div class="min-w-0 flex-1">
+								<div class="truncate text-sm font-black text-zinc-900">
+									{userName.trim()}
 								</div>
 								<div class="text-xs font-semibold text-zinc-500">
-									{targetPages.toLocaleString(lang === 'id' ? 'id-ID' : 'en-US')} {t(lang, 'hlm/tahun', 'pages/yr')}
-								</div>
-							</div>
-
-							<div class="rounded-2xl border border-zinc-200 bg-zinc-50 p-4">
-								<span class="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-zinc-400 uppercase">
-									<Icon name="calendar" class="h-4 w-4 text-accent" />
-									{t(lang, 'Ritme Baca', 'Reading Rhythm')}
-								</span>
-								<div class="mt-1.5 text-lg font-black text-zinc-900">
-									{dailyPagesTarget} {t(lang, 'hlm/sesi', 'pg/session')}
-								</div>
-								<div class="text-xs font-semibold text-zinc-500">
-									{preferredDays.length} {t(lang, 'hari/minggu', 'days/week')} · {t(lang, 'maks', 'max')} {maxConcurrentBooks}
+									{timezone} · {t(lang, `Target ${targetBooks} buku (${targetPages.toLocaleString(lang === 'id' ? 'id-ID' : 'en-US')} hlm)`, `${targetBooks} books (${targetPages.toLocaleString(lang === 'id' ? 'id-ID' : 'en-US')} pages) goal`)}
 								</div>
 							</div>
 						</div>
 
-						{#if geminiConnected}
-							<div class="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs font-bold text-emerald-800">
-								<span class="inline-flex items-center gap-1.5">
-									<Icon name="star" class="h-4 w-4 text-emerald-600" />
-									<span>{t(lang, 'Kutu AI (Gemini) aktif di browser ini', 'Kutu AI (Gemini) active in this browser')}</span>
+						<!-- What Kutubuku System Will Automatically Build -->
+						<div class="rounded-2xl border border-teal-200 bg-teal-50/60 p-4 space-y-3">
+							<div class="flex items-center justify-between gap-2">
+								<span class="inline-flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-teal-800 uppercase">
+									<Icon name="check-circle" class="h-4 w-4 text-accent" />
+									{t(lang, 'Yang Akan Disiapkan Sistem Kutubuku', 'What Kutubuku Will Set Up Automatically')}
 								</span>
-								<span class="rounded-md bg-white px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 uppercase">BYOK</span>
 							</div>
-						{/if}
 
-						{#if scheduledPreview.length > 0}
-							<div class="rounded-2xl border-2 border-teal-200 bg-teal-50/70 p-4 sm:p-5 space-y-3.5">
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<span class="inline-flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-teal-800 uppercase">
-										<Icon name="calendar" class="h-4 w-4" />
+							<ul class="space-y-2 text-xs text-zinc-700">
+								<li class="flex items-start gap-2 rounded-xl bg-white/90 p-2.5">
+									<Icon name="library" class="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+									<div>
+										<span class="font-extrabold text-zinc-900">{t(lang, 'Rak Buku & Batas Fokus:', 'Starter Shelf & Focus Limit:')}</span>
+										{#if selectedBooks.length > 0}
+											<span>
+												{t(
+													lang,
+													` ${activeReadingBooks.length} buku langsung masuk "Sedang Dibaca" (batas maks ${maxConcurrentBooks} buku bersamaan)${plannedBooks.length > 0 ? ` dan ${plannedBooks.length} buku masuk antrean "Rencana"` : ''}.`,
+													` ${activeReadingBooks.length} book(s) placed in "Reading" (max ${maxConcurrentBooks} concurrent)${plannedBooks.length > 0 ? ` and ${plannedBooks.length} queued as "Planned"` : ''}.`
+												)}
+											</span>
+										{:else}
+											<span>
+												{t(
+													lang,
+													` Batas maks ${maxConcurrentBooks} buku bersamaan aktif. Kamu bisa menambahkan buku kapan saja dari Rak Buku.`,
+													` Max ${maxConcurrentBooks} concurrent reading slots ready. Add books anytime from Bookshelf.`
+												)}
+											</span>
+										{/if}
+									</div>
+								</li>
+
+								<li class="flex items-start gap-2 rounded-xl bg-white/90 p-2.5">
+									<Icon name="calendar" class="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+									<div>
+										<span class="font-extrabold text-zinc-900">{t(lang, 'Kalender & Jadwal Baca:', 'Calendar & Reading Schedule:')}</span>
+										{#if scheduledPreview.length > 0}
+											<span>
+												{t(
+													lang,
+													` Membagi ${preferredDays.length} hari bacamu (${dailyPagesTarget} hlm/sesi) ke Kalender Bulanan di halaman Jadwal mulai hari ini.`,
+													` Distributes your ${preferredDays.length} reading days (${dailyPagesTarget} pg/session) onto your Monthly Calendar in Planner starting today.`
+												)}
+											</span>
+										{:else}
+											<span>
+												{t(
+													lang,
+													` Preferensi ${dailyPagesTarget} hlm/sesi × ${preferredDays.length} hari/minggu siap dipakai saat kamu menambah buku.`,
+													` Your ${dailyPagesTarget} pg/session × ${preferredDays.length} days/week rhythm is saved for when you add books.`
+												)}
+											</span>
+										{/if}
+									</div>
+								</li>
+
+								<li class="flex items-start gap-2 rounded-xl bg-white/90 p-2.5">
+									<Icon name="trending-up" class="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+									<div>
+										<span class="font-extrabold text-zinc-900">{t(lang, 'Prediksi, Streak & Lencana:', 'Forecast, Streak & Badges:')}</span>
+										<span>
+											{t(
+												lang,
+												' Setiap catatan sesi baca akan menghitung prediksi tanggal selesai aktual, menambah XP & streak harian, serta membuka lencana pencapaian.',
+												' Every logged session updates your live finish-date forecast, awards XP & daily streaks, and unlocks achievement badges.'
+											)}
+										</span>
+									</div>
+								</li>
+							</ul>
+
+							<!-- Per-Book Rotated Schedule Breakdown -->
+							{#if scheduledPreview.length > 0}
+								<div class="space-y-2 pt-1">
+									<div class="text-[11px] font-extrabold tracking-wider text-teal-800 uppercase">
 										{scheduledPreview.length > 1
-											? t(lang, 'Rotasi Jadwal Mingguanmu', 'Your Rotated Weekly Schedule')
-											: t(lang, 'Jadwal Buku Pertamamu', 'Your Starter Reading Schedule')}
-									</span>
-									<span class="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-teal-800">
-										{scheduledPreview.length} {t(lang, 'buku aktif', 'active')}
-									</span>
-								</div>
-
-								<div class="space-y-2.5">
+											? t(lang, 'Rotasi Jadwal Mingguanmu', 'Your Weekly Book Rotation')
+											: t(lang, 'Jadwal Buku Pertamamu', 'Your Starter Book Schedule')}
+									</div>
 									{#each scheduledPreview as item (item.book.key)}
-										<div class="rounded-2xl border border-teal-200/80 bg-white p-3.5 space-y-2.5 shadow-2xs">
-											<div class="flex items-center gap-3">
+										<div class="rounded-xl border border-teal-200/80 bg-white p-3 space-y-2">
+											<div class="flex items-center gap-2.5">
 												<BookCover
 													title={item.book.title}
 													author={item.book.author}
@@ -1254,27 +1381,22 @@
 													size="sm"
 												/>
 												<div class="min-w-0 flex-1">
-													<div class="truncate text-sm font-black text-zinc-900">{item.book.title}</div>
-													<div class="truncate text-xs font-semibold text-zinc-500">
-														{item.remaining} {t(lang, 'halaman tersisa', 'pages left')} · {dailyPagesTarget} {t(lang, 'hlm/sesi', 'pg/session')}
+													<div class="truncate text-xs font-black text-zinc-900">{item.book.title}</div>
+													<div class="truncate text-[11px] font-semibold text-zinc-500">
+														{item.remaining} {t(lang, 'hlm tersisa', 'pg left')} · {dailyPagesTarget} {t(lang, 'hlm/sesi', 'pg/session')}
 													</div>
 												</div>
 												<div class="shrink-0 text-right">
-													<div class="text-[10px] font-bold text-zinc-400 uppercase">
-														{t(lang, 'Estimasi', 'Est. finish')}
-													</div>
-													<div class="text-xs font-black text-teal-800">
-														{item.formattedDate}
-													</div>
+													<div class="text-[10px] font-bold text-zinc-400 uppercase">{t(lang, 'Target', 'Target')}</div>
+													<div class="text-xs font-black text-teal-800">{item.formattedDate}</div>
 												</div>
 											</div>
-
-											<div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-100">
+											<div class="flex flex-wrap items-center gap-1 pt-1 border-t border-zinc-100">
 												<span class="text-[10px] font-extrabold text-zinc-400 uppercase mr-1">
-													{t(lang, 'Hari Baca:', 'Read on:')}
+													{t(lang, 'Hari:', 'Days:')}
 												</span>
 												{#each item.assignedDays as dayNum (dayNum)}
-													<span class="rounded-lg bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-extrabold text-teal-800">
+													<span class="rounded-md bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-[10px] font-extrabold text-teal-800">
 														{dayShortLabel(dayNum)}
 													</span>
 												{/each}
@@ -1282,58 +1404,106 @@
 										</div>
 									{/each}
 								</div>
+							{/if}
+						</div>
 
-								{#if plannedBooks.length > 0}
-									<div class="flex items-center justify-between rounded-xl bg-white/80 px-3.5 py-2.5 text-xs">
-										<span class="font-bold text-zinc-600">
-											{t(lang, 'Masuk daftar Rencana', 'Queued as Planned')}
-										</span>
-										<span class="font-extrabold text-amber-700">
-											+{plannedBooks.length} {t(lang, 'buku', plannedBooks.length === 1 ? 'book' : 'books')}
-										</span>
+						<!-- Distinct Violet/Indigo Kutu AI Overview Card -->
+						<div class="rounded-2xl border border-ai-muted bg-ai-subtle p-4 space-y-2.5">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<span class="inline-flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-ai-text uppercase">
+									<Icon name="gemini" class="h-4 w-4 text-ai" />
+									{t(lang, 'Peran Kutu AI (Google Gemini)', 'What Kutu AI (Google Gemini) Will Do')}
+								</span>
+								<span
+									class="rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase {geminiConnected
+										? 'bg-ai text-white'
+										: 'bg-white text-ai/70 border border-ai-muted'}"
+								>
+									{geminiConnected ? t(lang, 'Aktif', 'Active') : t(lang, 'Nonaktif', 'Off')}
+								</span>
+							</div>
+
+							{#if geminiConnected}
+								<ul class="space-y-1 text-xs font-semibold text-ai-text/90">
+									<li>• {t(lang, 'Memberi saran strategi jadwal personal di halaman Jadwal berdasarkan progres bukumu.', 'Provides personal schedule coaching in Planner based on your active books.')}</li>
+									<li>• {t(lang, 'Memberi tanggapan & validasi untuk catatan bacaan yang kamu tulis di Detail Buku.', 'Reviews and reflects on the reading takeaways you write in Book Detail.')}</li>
+								</ul>
+
+								{#if scheduledPreview.length > 0}
+									<div class="pt-1">
+										<button
+											type="button"
+											disabled={loadingAiPreview}
+											onclick={handlePreviewAiAdvice}
+											class="inline-flex items-center gap-1.5 rounded-xl border border-ai/30 bg-white px-3 py-1.5 text-xs font-extrabold text-ai transition hover:bg-ai-muted/40 disabled:opacity-50"
+										>
+											<Icon name="gemini" class="h-3.5 w-3.5" />
+											<span>
+												{loadingAiPreview
+													? t(lang, 'Meminta saran Kutu AI...', 'Asking Kutu AI...')
+													: t(lang, 'Pratinjau Saran Kutu AI Sekarang', 'Preview Kutu AI Advice Now')}
+											</span>
+										</button>
 									</div>
 								{/if}
-							</div>
-						{:else}
-							<div class="rounded-2xl border border-dashed border-zinc-200 bg-zinc-50 px-5 py-4 text-center text-xs font-semibold text-zinc-500 sm:text-sm">
-								{t(
-									lang,
-									'Kamu bisa menambahkan buku kapan saja dari Jurnal atau Katalog.',
-									'You can add books anytime from your Journal or Catalog.'
-								)}
-							</div>
-						{/if}
+
+								{#if aiPreviewError}
+									<p class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+										{aiPreviewError}
+									</p>
+								{/if}
+
+								{#if aiPreview}
+									<div class="rounded-xl border border-ai-muted bg-white p-3 space-y-1.5 text-xs">
+										<p class="font-extrabold text-ai-text">{aiPreview.summary}</p>
+										{#each aiPreview.tips as tip, i (i)}
+											<p class="font-medium text-zinc-600">• {tip}</p>
+										{/each}
+									</div>
+								{/if}
+							{:else}
+								<p class="text-xs font-medium leading-relaxed text-ai-text/80">
+									{t(
+										lang,
+										'Kutu AI belum diaktifkan. Semua fitur inti (rak buku, jadwal rotasi, kalender, prediksi selesai, streak & lencana) tetap berjalan penuh, dan kamu bisa pasang Gemini Key kapan saja di Pengaturan.',
+										'Kutu AI is currently off. All core features (shelf, rotated schedule, calendar, predictions, streaks & badges) work fully without it, and you can add a Gemini key anytime in Settings.'
+									)}
+								</p>
+							{/if}
+						</div>
 					</div>
 				{/if}
 			</div>
 		{/key}
 
-		<!-- Bottom Action Row -->
-		<div class="mt-7 space-y-2.5">
+		<!-- Bottom Action Row (Consistent Scale) -->
+		<div class="mt-5 space-y-2">
 			{#if step < TOTAL_STEPS}
 				<button
 					type="button"
 					disabled={!canProceed}
 					onclick={nextStep}
-					class="btn-tactile flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border-teal-900 bg-accent px-5 py-3.5 text-base font-extrabold text-white hover:bg-accent-hover disabled:opacity-45"
+					class="btn-tactile flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-extrabold text-white disabled:opacity-45 {step === 8
+						? 'border-blue-900 bg-ai hover:bg-ai-hover'
+						: 'border-teal-900 bg-accent hover:bg-accent-hover'}"
 				>
 					<span>
-						{step === 6 && !hasPendingBookInput
+						{step === 7 && !hasPendingBookInput
 							? t(lang, 'Lanjut tanpa buku dulu', 'Continue without books')
-							: step === 6 && selectedBooks.length > 0
+							: step === 7 && selectedBooks.length > 0
 								? t(
 										lang,
 										`Lanjut dengan ${selectedBooks.length} buku`,
 										`Continue with ${selectedBooks.length} ${selectedBooks.length === 1 ? 'book' : 'books'}`
 									)
-								: step === 7 && !geminiConnected && !geminiKeyInput.trim()
-									? t(lang, 'Lewati dulu, atur nanti di Pengaturan', 'Skip for now, set up later in Settings')
+								: step === 8 && !geminiConnected && !geminiKeyInput.trim()
+									? t(lang, 'Lewati dulu, lanjut ke Ringkasan', 'Skip for now, view Overview')
 									: t(lang, 'Lanjut', 'Continue')}
 					</span>
 					<Icon name="arrow-right" class="h-4 w-4" />
 				</button>
 
-				{#if step === 6 && hasPendingBookInput}
+				{#if step === 7 && hasPendingBookInput}
 					<button
 						type="button"
 						onclick={skipBooksStep}
@@ -1346,12 +1516,12 @@
 				<button
 					type="submit"
 					disabled={submitting}
-					class="btn-tactile flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl border-teal-900 bg-accent px-5 py-3.5 text-base font-extrabold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60"
+					class="btn-tactile flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-teal-900 bg-accent px-4 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60"
 				>
 					<span>
 						{submitting
 							? t(lang, 'Menyiapkan rak & jadwal...', 'Setting up shelf & schedule...')
-							: t(lang, 'Mulai Jurnal Baca', 'Start Reading Journal')}
+							: t(lang, 'Konfirmasi & Mulai Jurnal Baca', 'Confirm & Start Reading Journal')}
 					</span>
 					{#if !submitting}
 						<Icon name="arrow-right" class="h-4 w-4" />

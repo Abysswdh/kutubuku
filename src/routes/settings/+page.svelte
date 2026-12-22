@@ -36,7 +36,7 @@
 	let passwordFeedback = $state<string | null>(null);
 	let passwordError = $state<string | null>(null);
 
-	// Client-side BYOK Google Gemini key (localStorage only — never sent to DB)
+	// Client-side BYOK Google Gemini key (localStorage only, never sent to DB)
 	let geminiKey = $state('');
 	let geminiConnected = $state(false);
 	let showGeminiKey = $state(false);
@@ -216,7 +216,7 @@
 </script>
 
 <svelte:head>
-	<title>{t(lang, 'Pengaturan — Kutubuku', 'Settings — Kutubuku')}</title>
+	<title>{t(lang, 'Pengaturan | Kutubuku', 'Settings | Kutubuku')}</title>
 </svelte:head>
 
 <div class="space-y-6">
@@ -390,35 +390,20 @@
 		</button>
 	</form>
 
-	<!-- 3. Kutu AI (Google Gemini BYOK — Browser localStorage Only) -->
-	<section class="rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-xs space-y-3.5">
-		<div class="flex flex-wrap items-center justify-between gap-2">
-			<div class="flex items-center gap-2.5">
-				<span class="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-subtle text-accent">
-					<Icon name="star" class="h-4 w-4" />
-				</span>
-				<div>
-					<h2 class="text-sm font-extrabold text-zinc-900">
-						{t(lang, 'Kutu AI (Google Gemini)', 'Kutu AI (Google Gemini)')}
-					</h2>
-					<p class="text-xs font-medium text-zinc-400">
-						{t(lang, 'Aktifkan saran jadwal & tanggapan catatan baca dengan API key pribadimu.', 'Enable schedule coaching & reading note reflections with your own API key.')}
-					</p>
-				</div>
-			</div>
-
-			<span
-				class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10px] font-extrabold uppercase {geminiConnected
-					? 'bg-emerald-100 text-emerald-700'
-					: 'bg-zinc-100 text-zinc-500'}"
-			>
-				{#if geminiConnected}
-					<Icon name="check" class="h-3 w-3" strokeWidth={2.8} />
-					<span>{t(lang, 'Aktif', 'Connected')}</span>
-				{:else}
-					<span>{t(lang, 'Belum diatur', 'Not set')}</span>
-				{/if}
+	<!-- 3. Kutu AI (Google Gemini BYOK, Distinct Gemini Blue AI Palette) -->
+	<section class="rounded-2xl border-2 border-ai-muted bg-gradient-to-br from-ai-subtle/80 via-white to-sky-50/45 p-5 shadow-xs space-y-3.5">
+		<div class="flex items-center gap-2.5">
+			<span class="flex h-8 w-8 items-center justify-center rounded-xl bg-ai text-white shadow-2xs">
+				<Icon name="gemini" class="h-4 w-4" />
 			</span>
+			<div>
+				<h2 class="text-sm font-extrabold text-ai-text">
+					{t(lang, 'Kutu AI (Google Gemini)', 'Kutu AI (Google Gemini)')}
+				</h2>
+				<p class="text-xs font-medium text-ai-text/70">
+					{t(lang, 'Aktifkan saran jadwal & tanggapan catatan baca dengan API key pribadimu.', 'Enable schedule coaching & reading note reflections with your own API key.')}
+				</p>
+			</div>
 		</div>
 
 		<div class="space-y-2.5">
@@ -433,12 +418,12 @@
 						geminiFeedback = null;
 					}}
 					placeholder="AIzaSy..."
-					class="min-w-0 flex-1 rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-mono font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
+					class="min-w-0 flex-1 rounded-xl border-2 border-ai-muted bg-white px-3.5 py-2 text-xs font-mono font-semibold text-zinc-900 focus:border-ai focus:outline-none"
 				/>
 				<button
 					type="button"
 					onclick={() => (showGeminiKey = !showGeminiKey)}
-					class="shrink-0 rounded-xl border-2 border-zinc-200 bg-white px-3 text-xs font-extrabold text-zinc-600 hover:bg-zinc-50"
+					class="shrink-0 rounded-xl border-2 border-ai-muted bg-white px-3 text-xs font-extrabold text-ai-text hover:bg-ai-subtle"
 				>
 					{showGeminiKey ? t(lang, 'Sembunyikan', 'Hide') : t(lang, 'Lihat', 'Show')}
 				</button>
@@ -449,9 +434,9 @@
 					type="button"
 					disabled={testingGemini || geminiKey.trim().length < 10}
 					onclick={handleTestAndSaveGemini}
-					class="inline-flex items-center gap-1.5 rounded-xl border-2 border-accent bg-accent-subtle px-3.5 py-2 text-xs font-extrabold text-accent-text transition hover:bg-teal-100 disabled:opacity-45"
+					class="inline-flex items-center gap-1.5 rounded-xl border-2 border-ai bg-ai px-3.5 py-2 text-xs font-extrabold text-white transition hover:bg-ai-hover disabled:opacity-45"
 				>
-					<Icon name="zap" class="h-3.5 w-3.5" />
+					<Icon name="gemini" class="h-3.5 w-3.5" />
 					<span>
 						{testingGemini
 							? t(lang, 'Menguji koneksi...', 'Testing key...')
@@ -473,7 +458,7 @@
 				<button
 					type="button"
 					onclick={() => (showGeminiGuide = !showGeminiGuide)}
-					class="ml-auto text-xs font-extrabold text-accent hover:underline"
+					class="ml-auto text-xs font-extrabold text-ai hover:underline"
 				>
 					{showGeminiGuide
 						? t(lang, 'Tutup panduan', 'Hide guide')
@@ -484,7 +469,7 @@
 			{#if geminiFeedback}
 				<div
 					class="flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold {geminiFeedback.ok
-						? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+						? 'border-ai-muted bg-ai-subtle text-ai-text'
 						: 'border-red-200 bg-red-50 text-red-700'}"
 				>
 					<Icon name={geminiFeedback.ok ? 'check-circle' : 'alert-triangle'} class="h-4 w-4 shrink-0" />
@@ -493,7 +478,7 @@
 			{/if}
 
 			{#if showGeminiGuide}
-				<div class="rounded-xl border border-teal-200/80 bg-teal-50/50 p-3.5 text-xs space-y-2">
+				<div class="rounded-xl border border-ai-muted bg-white p-3.5 text-xs space-y-2">
 					<ol class="list-decimal list-inside space-y-1 font-semibold text-zinc-700">
 						<li>{t(lang, 'Buka Google AI Studio dan login dengan akun Google biasa.', 'Open Google AI Studio and sign in with any Google account.')}</li>
 						<li>{t(lang, 'Klik "Create API key" lalu salin kodenya (AIza...).', 'Click "Create API key" and copy the key (AIza...).')}</li>
@@ -503,7 +488,7 @@
 						href={GEMINI_STUDIO_URL}
 						target="_blank"
 						rel="noopener noreferrer"
-						class="inline-flex items-center gap-1 font-extrabold text-accent hover:underline"
+						class="inline-flex items-center gap-1 font-extrabold text-ai hover:underline"
 					>
 						<span>{t(lang, 'Buka Google AI Studio', 'Open Google AI Studio')}</span>
 						<Icon name="arrow-right" class="h-3.5 w-3.5" />
@@ -511,13 +496,13 @@
 				</div>
 			{/if}
 
-			<p class="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
+			<p class="flex items-center gap-1.5 text-[11px] font-semibold text-ai-text/60">
 				<Icon name="lock" class="h-3.5 w-3.5 shrink-0" />
 				<span>
 					{t(
 						lang,
-						'Tersimpan lokal di browser ini saja (localStorage) — tidak dikirim ke database Kutubuku.',
-						'Stored locally in this browser only (localStorage) — never stored in the Kutubuku database.'
+						'Tersimpan lokal di browser ini saja (localStorage) dan tidak dikirim ke database Kutubuku.',
+						'Stored locally in this browser only (localStorage), never stored in the Kutubuku database.'
 					)}
 				</span>
 			</p>

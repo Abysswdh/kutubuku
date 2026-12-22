@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { AVATAR_COOKIE, normalizeAvatar } from '$lib/avatar';
 import { LANG_COOKIE } from '$lib/i18n';
 import { changeUserPassword, updateReaderSettings } from '$lib/server/auth';
 import { toSafeError } from '$lib/server/errors';
@@ -17,6 +18,17 @@ export const POST: RequestHandler = async ({ request, cookies, locals, url }) =>
 
 		if (body.lang === 'id' || body.lang === 'en') {
 			cookies.set(LANG_COOKIE, body.lang, {
+				path: '/',
+				httpOnly: false,
+				sameSite: 'lax',
+				secure: url.protocol === 'https:',
+				maxAge: 60 * 60 * 24 * 365
+			});
+		}
+
+		if (typeof body.avatar === 'string' && body.avatar.trim()) {
+			const cleanAvatar = normalizeAvatar(body.avatar.trim());
+			cookies.set(AVATAR_COOKIE, cleanAvatar, {
 				path: '/',
 				httpOnly: false,
 				sameSite: 'lax',

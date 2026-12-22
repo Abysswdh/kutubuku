@@ -1,10 +1,12 @@
 import { json, redirect } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
+import { AVATAR_COOKIE, normalizeAvatar } from '$lib/avatar';
 import { LANG_COOKIE, normalizeLang } from '$lib/i18n';
 import { clearSessionCookie, findUserById, readSessionUserId } from '$lib/server/auth';
 
 export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.lang = normalizeLang(event.cookies.get(LANG_COOKIE));
+	event.locals.avatar = normalizeAvatar(event.cookies.get(AVATAR_COOKIE));
 	const userId = readSessionUserId(event.cookies);
 
 	if (userId) {
@@ -49,7 +51,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 			path.startsWith('/api/sessions') ||
 			path.startsWith('/api/schedule') ||
 			path.startsWith('/api/sobat') ||
-			path.startsWith('/api/settings');
+			path.startsWith('/api/settings') ||
+			path.startsWith('/api/ai');
 		if (isAdminRestrictedApi) {
 			return json(
 				{ ok: false, error: 'Forbidden: Admin accounts cannot access reader endpoints' },
@@ -63,6 +66,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 		const isAdminRedirectPage =
 			path === '/' ||
+			path.startsWith('/shelf') ||
+			path.startsWith('/ai') ||
 			path.startsWith('/books') ||
 			path.startsWith('/planner') ||
 			path.startsWith('/sobat') ||
