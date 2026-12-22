@@ -21,8 +21,8 @@
 | Output | Tautan |
 | :--- | :--- |
 | **GitHub Repository** | https://github.com/Abysswdh/kutubuku |
-| **Live Web App (Vercel)** | `Tambahkan link deployment Vercel kamu di sini` |
-| **Video Demo** | `Tambahkan link video demo (YouTube / Google Drive publik) di sini` |
+| **Live Web App (Vercel)** | https://kutubuku.vercel.app/ |
+| **Video Demo** | https://drive.google.com/drive/folders/1L8VsWNPeevxkM0hsMqq5B-wWnT7J5PsY?usp=sharing |
 | **Database SQL Files** | [`db/schema.sql`](db/schema.sql), [`db/reading_prediction.sql`](db/reading_prediction.sql), [`db/seed.sql`](db/seed.sql), [`db/queries.sql`](db/queries.sql) |
 
 ---
