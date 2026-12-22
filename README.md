@@ -27,16 +27,33 @@
 
 ---
 
-## Latar Belakang & Tujuan
+## Latar Belakang, Urgensi & Target Pengguna
 
-Banyak pemilik buku mengalami *tsundoku* (membeli buku fisik/digital namun tidak pernah selesai dibaca) karena memulai terlalu banyak buku bersamaan tanpa batas fokus (`maxConcurrentBooks`), tidak memiliki jadwal harian yang realistis, dan kurangnya umpan balik kebiasaan baca.
+### Latar Belakang
+Fenomena *tsundoku*, yaitu kebiasaan membeli atau mengoleksi banyak buku fisik maupun digital tetapi tidak menyelesaikannya, kerap terjadi di kalangan pembaca kasual hingga *enthusiast*. Selain itu, maraknya istilah `#Indonesiadaruratmembaca` mencerminkan bahwa minat dan kebiasaan membaca masyarakat Indonesia masih sangat rendah.
 
-Kutubuku menyelesaikan masalah tersebut dengan:
-- **Batas Fokus & Status Rak Buku:** Mengatur status (`planned`, `reading`, `paused`, `finished`, `dropped`) lengkap dengan alasan berhenti (`dropReason`) dan batas buku dibaca bersamaan.
+**Kutubuku** hadir sebagai solusi dengan berfokus pada pengaturan jadwal membaca, pemantauan progres, dan pembentukan kebiasaan membaca yang konsisten melalui fitur *engaging* seperti streak, XP, lencana, tantangan tahunan, serta dukungan sosial **Sobat**:
+- **Batas Fokus & Status Rak Buku:** Mengatur status (`planned`, `reading`, `paused`, `finished`, `dropped`) lengkap dengan alasan berhenti (`dropReason`) dan batas buku dibaca bersamaan (`maxConcurrentBooks`).
 - **Kalender Jadwal & Prediksi 14-Hari:** Menghasilkan jadwal baca harian (`schedule_day`), membandingkan target vs prediksi selesai aktual melalui fungsi PostgreSQL `calculate_reading_prediction`, dan memberi rekomendasi penyesuaian.
 - **Stopwatch Baca & Validasi Sesi:** Timer bawaan dengan target durasi, validasi catatan bacaan anti-spam, serta pencatatan progres halaman otomatis.
 - **Gamifikasi & Sosial (Sobat):** Streak harian, XP (+1 XP/halaman + 10 XP/sesi), level (tiap 200 XP), lencana dinamis, tantangan baca tahunan, kartu profil publik (`/u/[userId]`), serta fitur mengikuti & apresiasi Sobat.
 - **Kutu AI (Opsional, Google Gemini BYOK):** Pelatih baca berbasis Google Gemini yang menggunakan API key pribadi pengguna di `localStorage` browser (tanpa menambah tabel database) untuk fokus harian, saran jadwal, analisis kebiasaan baca, ulasan catatan baca, dan halaman obrolan `/ai`.
+
+### Target Pengguna
+- Pemilik banyak buku fisik maupun digital yang belum selesai dibaca (*tsundoku*).
+- *Casual reader* yang kesulitan menjaga konsistensi membaca harian.
+- Individu yang ingin membangun kebiasaan membaca rutin sekaligus meningkatkan produktivitas diri.
+
+### Urgensi
+- **Indeks Minat Baca UNESCO:** Indonesia berada pada angka **0,001**.
+- **Hasil PISA 2022:** Skor literasi membaca Indonesia berada di angka **359**, jauh di bawah rata-rata OECD sebesar **476**.
+- Banyak pembaca juga kesulitan menuntaskan buku yang sudah dibeli. Menetapkan target, *scheduling*, dan *progress tracking* terbukti menjadi solusi utama untuk membangun konsistensi membaca.
+
+### Sumber Data & Referensi
+1. Perpusnas RI: [Kepala Perpusnas: Kondisi Literasi Harus Dipahami dari Hulu hingga Hilir](https://perpusnas.go.id/berita/kepala-perpusnas:-kondisi-literasi-harus-dipahami-dari-hulu-hingga-hilir)
+2. OECD: [PISA 2022 Results: Country Note Indonesia](https://www.oecd.org/en/publications/pisa-2022-results-volume-i-and-ii-country-notes_ed6fbcc5-en/indonesia_c2e1ae0e-en.html)
+3. [Nellodee 2.0: A Quantified Self Reading App for Tracking Reading Goals (2017)](https://asu.elsevierpure.com/en/publications/nellodee-20-a-quantified-self-reading-app-for-tracking-reading-go/)
+4. [A Cross-Country Study on Cultural Similarities Based on Book Preferences (2020)](https://www.researchgate.net/publication/345388595_A_cross-country_study_on_cultural_similarities_based_on_book_preferences)
 
 ---
 
