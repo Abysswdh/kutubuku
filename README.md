@@ -1,113 +1,198 @@
-# 📚 kutubuku
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="static/brand/logo-full-white.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="static/brand/logo-full-teal.svg" />
+    <img src="static/brand/logo-full-teal.svg" alt="Kutubuku Logo" width="260" />
+  </picture>
 
-> **Duolingo & Strava for Reading Books** — A gamified reading journal and smart reading planner designed to cure *tsundoku* (buying books that end up collecting dust) and build daily reading habits.
+  <p><strong>Sistem Manajemen dan Penjadwalan Membaca Buku Berbasis Web dengan Gamifikasi dan Prediksi Waktu Selesai Membaca</strong></p>
 
-**Status:** Active Development (Mock UI Ready + 15-Table Supabase PostgreSQL Schema Ready)  
-**Course:** Database Technology (`COMP6852004`) — Class **BH20**, Computer Science — **BINUS University**
-
----
-
-## 🎯 Problem Statement, Urgency & Target Audience
-
-### 1. The Core Problem
-Many book buyers suffer from ***tsundoku***—acquiring multiple physical or digital books with good intentions, only to leave them unfinished collecting dust on the shelf because of:
-1. **Concurrent Book Overwhelm:** Starting too many books at once without a limit (`maxConcurrentBooks`), leading to dropped books (`dropReason`: `'too_many_books'`, `'overwhelmed'`).
-2. **Lack of Pacing (*Jadwal Baca*):** Not knowing how many pages per day are needed to finish a book by a target date.
-3. **Lack of Immediate Feedback:** Unlike games or fitness apps (Strava, Duolingo), reading a physical book offers no immediate streak, badge, or visual habit loop.
-
-### 2. Why This Is Urgent (Backed by Data)
-Indonesia faces a well-documented literacy and reading habit challenge (**"Indonesia Darurat Membaca"**):
-- **UNESCO Reading Interest Index:** Indonesia's reading interest index is cited at **0.001** (roughly only 1 in 1,000 people maintains an active daily reading habit).
-- **PISA 2022 Reading Literacy Score:** Indonesia scored **359** in Reading (OECD average: **476**), ranking in the bottom tier globally.
-- **Perpusnas RI (Tingkat Kegemaran Membaca / TGM):** While book purchases at book fairs remain popular, actual **book completion rates and daily reading duration** remain critically low.
-
-### 3. Target Audience
-- **Book Hoarders & Casual Readers:** People who own multiple unfinished physical/digital books and need a structured reading schedule.
-- **Habit Builders & Self-Improvers:** Readers motivated by streaks, milestones, annual reading challenges, and daily habit strips.
+  <p>
+    <strong>Final Project LAB Database Technology (<code>COMP6852004</code>)</strong> | Class <strong>BH20</strong> | Computer Science, <strong>BINUS @Malang</strong>
+  </p>
+</div>
 
 ---
 
-## 🗄️ Database Architecture (15 Normalized Tables on Supabase)
+## Ringkasan & Tautan Output
 
-Designed in **3rd Normal Form (3NF)** for **Supabase (PostgreSQL)** using BINUS Lab-style `CHAR(10)` regex-validated keys (`^BK\d{8}$`, `^US\d{8}$`, etc.).
+**Kutubuku** adalah aplikasi web jurnal baca dan perencana jadwal membaca (terinspirasi dari Duolingo & Strava, khusus bagi pemilik buku fisik maupun digital). Pengguna tidak membaca isi buku di dalam aplikasi, melainkan mengelola koleksi buku pribadi, mencatat progres harian dengan stopwatch, menyusun jadwal baca, memantau prediksi tanggal selesai berbasis histori aktual, membangun kebiasaan lewat streak/XP/lencana, serta berinteraksi dengan **Sobat**.
 
-- 📄 **DDL Schema (`CREATE TABLE`):** [`db/schema.sql`](db/schema.sql) (adopted from [`KutuBukuu(6).sql`](KutuBukuu(6).sql))
-- 🌱 **DML Seed Data (`INSERT INTO`):** [`db/seed.sql`](db/seed.sql)
+| Output | Tautan |
+| :--- | :--- |
+| **GitHub Repository** | https://github.com/Abysswdh/kutubuku |
+| **Live Web App (Vercel)** | `Tambahkan link deployment Vercel kamu di sini` |
+| **Video Demo** | `Tambahkan link video demo (YouTube / Google Drive publik) di sini` |
+| **Database SQL Files** | [`db/schema.sql`](db/schema.sql), [`db/reading_prediction.sql`](db/reading_prediction.sql), [`db/seed.sql`](db/seed.sql), [`db/queries.sql`](db/queries.sql) |
 
-### Entity-Relationship Overview
+---
+
+## Latar Belakang & Tujuan
+
+Banyak pemilik buku mengalami *tsundoku* (membeli buku fisik/digital namun tidak pernah selesai dibaca) karena memulai terlalu banyak buku bersamaan tanpa batas fokus (`maxConcurrentBooks`), tidak memiliki jadwal harian yang realistis, dan kurangnya umpan balik kebiasaan baca.
+
+Kutubuku menyelesaikan masalah tersebut dengan:
+- **Batas Fokus & Status Rak Buku:** Mengatur status (`planned`, `reading`, `paused`, `finished`, `dropped`) lengkap dengan alasan berhenti (`dropReason`) dan batas buku dibaca bersamaan.
+- **Kalender Jadwal & Prediksi 14-Hari:** Menghasilkan jadwal baca harian (`schedule_day`), membandingkan target vs prediksi selesai aktual melalui fungsi PostgreSQL `calculate_reading_prediction`, dan memberi rekomendasi penyesuaian.
+- **Stopwatch Baca & Validasi Sesi:** Timer bawaan dengan target durasi, validasi catatan bacaan anti-spam, serta pencatatan progres halaman otomatis.
+- **Gamifikasi & Sosial (Sobat):** Streak harian, XP (+1 XP/halaman + 10 XP/sesi), level (tiap 200 XP), lencana dinamis, tantangan baca tahunan, kartu profil publik (`/u/[userId]`), serta fitur mengikuti & apresiasi Sobat.
+- **Kutu AI (Opsional, Google Gemini BYOK):** Pelatih baca berbasis Google Gemini yang menggunakan API key pribadi pengguna di `localStorage` browser (tanpa menambah tabel database) untuk fokus harian, saran jadwal, analisis kebiasaan baca, ulasan catatan baca, dan halaman obrolan `/ai`.
+
+---
+
+## Fitur CRUD & Sinkronisasi Database (3 Aktor)
+
+Seluruh operasi aplikasi terhubung langsung (real-time sync) ke **PostgreSQL di Supabase**:
+
+| Aktor | Hak Akses & Operasi CRUD |
+| :--- | :--- |
+| **Guest** | **Read:** Menjelajahi & mencari Katalog Terverifikasi (`/catalog`), melihat Kartu Profil Publik lewat tautan (`/u/[userId]`). **Create:** Registrasi akun baru (Email/Password atau Google OAuth). |
+| **Reader** | **Create:** Tambah buku ke rak pribadi (custom atau dari katalog), catat sesi baca (`progress_log`), buat jadwal baca (`reading_schedule` + `schedule_day`), ikuti Sobat (`user_sobat`), beri apresiasi (`sobat_celebration`).<br>**Read:** Beranda & target harian, Kalender Jadwal bulanan, Rak Buku & Katalog, Prediksi & Rekomendasi baca, Statistik/Lencana/Tantangan di halaman Kamu (`/profile`), Kabar & Peringkat Sobat (`/sobat`), Kutu AI (`/ai`).<br>**Update:** Edit detail buku, ubah status rak & alasan berhenti, ubah profil/bahasa/zona waktu/kata sandi/avatar, perbarui target tahunan & jadwal aktif.<br>**Delete:** Hapus buku dari rak pribadi, batal ikuti Sobat, batalkan apresiasi aktivitas. |
+| **Administrator** | Terpisah total dari fitur baca pribadi (akses halaman baca & API Reader otomatis diblokir).<br>**Create:** Tambah buku resmi ke katalog, buat lencana (`badge`) baru.<br>**Read:** Antrean moderasi buku, direktori katalog, daftar pengguna & pratinjau profil publik, daftar lencana, ekspor data platform (CSV/JSON).<br>**Update:** Verifikasi / tolak buku kiriman pengguna (`verificationStatus`), edit metadata buku katalog, ubah peran pengguna (`user` / `admin`), pengaturan akun admin.<br>**Delete:** Hapus buku dari katalog database, hapus lencana. |
+
+---
+
+## Arsitektur Database (17 Tabel Ternormalisasi di Supabase PostgreSQL)
+
+Skema database dirancang dalam **3NF / BCNF** dengan 17 tabel relasional (melebihi syarat minimal 10 tabel), lengkap dengan Primary Key berformat `CHAR(10)` tervalidasi regex (`^BK\d{8}$`, `^US\d{8}$`, dst.), Foreign Key, `CHECK` constraints, partial unique indexes, serta fungsi prediksi `calculate_reading_prediction`.
+
+### File SQL di Folder `db/`
+1. [`db/schema.sql`](db/schema.sql): DDL `CREATE TABLE`, `CHECK` constraints, dan `INDEX` untuk seluruh 17 tabel.
+2. [`db/reading_prediction.sql`](db/reading_prediction.sql): PostgreSQL SQL Function `calculate_reading_prediction(p_user_book_id, p_today)` menggunakan metode *14-Day Moving Average Forecasting*.
+3. [`db/seed.sql`](db/seed.sql): Data awal (DML `INSERT INTO`) untuk penerbit, penulis, genre, buku terverifikasi, pengguna contoh, log baca, jadwal, lencana, dan tantangan.
+4. [`db/queries.sql`](db/queries.sql): Kumpulan 7 query analitik multi-tabel untuk kebutuhan laporan dan verifikasi data.
+
+### Diagram Relasi Entitas (ERD)
 
 ```mermaid
 erDiagram
     publisher ||--o{ book : "publishes"
-    book ||--o{ book_author : "written by"
+    book ||--o{ book_author : "has"
     author ||--o{ book_author : "writes"
-    book ||--o{ book_genre : "classified in"
-    genre ||--o{ book_genre : "categorizes"
-    app_user ||--o{ user_book : "tracks on shelf"
-    book ||--o{ user_book : "referenced by"
-    user_book ||--o{ progress_log : "logs pages"
-    user_book ||--o{ reading_schedule : "scheduled via"
-    reading_schedule ||--o{ schedule_reading_day : "active weekdays"
-    reading_schedule ||--o{ schedule_day : "daily targets"
+    book ||--o{ book_genre : "has"
+    genre ||--o{ book_genre : "classifies"
+    app_user ||--o{ user_book : "owns"
+    book ||--o{ user_book : "added to"
+    user_book ||--o{ progress_log : "records"
+    user_book ||--o{ reading_schedule : "has"
+    reading_schedule ||--o{ schedule_reading_day : "specifies"
+    reading_schedule ||--o{ schedule_day : "contains"
     app_user ||--o{ user_badge : "earns"
-    badge ||--o{ user_badge : "awarded as"
-    app_user ||--o{ reading_challenge : "sets annual goal"
+    badge ||--o{ user_badge : "awarded to"
+    app_user ||--o{ reading_challenge : "participates in"
+    app_user ||--o{ user_sobat : "follows"
+    app_user ||--o{ user_sobat : "followed by"
+    app_user ||--o{ sobat_celebration : "celebrates"
 ```
 
-### Explanation of the 15 Tables
+### Daftar 17 Tabel
 
-| # | Table Name | ID Format | Role & Justification |
+| # | Nama Tabel | Format PK | Deskripsi |
 | :- | :--- | :--- | :--- |
-| **1** | `publisher` | `PU\d{8}` | **3NF Lookup**. Stores book publisher names (`publisherName`). |
-| **2** | `author` | `AU\d{8}` | **3NF Entity**. Stores author details (`authorName`, `biography`, `birthDate`, `nationality`). |
-| **3** | `genre` | `GN\d{8}` | **3NF Lookup**. Unique book genres (`Self-Improvement`, `Productivity`, `Fiction`). |
-| **4** | `book` | `BK\d{8}` | **Master Book Catalog**. Global book metadata (`title`, `isbn13`, `publishDate`, `pageCount`, `publisherID`). |
-| **5** | `book_author` | Composite PK | **M:N Junction Table**. Connects `book` and `author` (supports multi-author books). |
-| **6** | `book_genre` | Composite PK | **M:N Junction Table**. Connects `book` and `genre` (supports multi-genre books). |
-| **7** | `app_user` | `US\d{8}` | **Core User Entity**. Account profile, `maxConcurrentBooks` limit, `currentStreak`, and `longestStreak`. |
-| **8** | `user_book` | `UB\d{8}` | **Personal Shelf**. Tracks a user's copy of a book (`status`: `planned`, `reading`, `paused`, `finished`, `dropped`, plus `dropReason`). |
-| **9** | `progress_log` | `PL\d{8}` | **Reading Sessions**. Logs `startPage`, `pagesRead`, `currentPage`, `minutesRead`, and `note` with `CHECK (currentPage = startPage + pagesRead)`. |
-| **10** | `reading_schedule` | `RS\d{8}` | **Schedule Header**. Target dates and pace (`pagesPerDayTarget`, `estimatedPagesPerDay`, `predictedFinishDate`) for an active `user_book`. |
-| **11** | `schedule_reading_day` | Composite PK | **Weekly Habit Days**. Stores which days of the week (`1`–`7`) the user commits to reading. |
-| **12** | `schedule_day` | `SD\d{8}` | **Daily Schedule Detail**. Concrete calendar dates (`scheduledDate`, `targetPages`, and status `pending`, `completed`, `missed`). |
-| **13** | `badge` | `BD\d{8}` | **Achievement Catalog**. Defines milestones (`streak_days`, `books_finished`, `pages_read`) and threshold values. |
-| **14** | `user_badge` | Composite PK | **M:N Junction Table**. Records which user unlocked which badge and when (`awardedAt`). |
-| **15** | `reading_challenge` | `RC\d{8}` | **Annual Goal**. Stores a user's yearly reading target (`challengeYear`, `targetBooks`, `targetPages`). |
+| **1** | `publisher` | `PU\d{8}` | Master data penerbit buku (`publisherName`). |
+| **2** | `author` | `AU\d{8}` | Master data penulis (`authorName`, `biography`, `birthDate`, `nationality`). |
+| **3** | `genre` | `GN\d{8}` | Master kategori/genre buku unik (`genreName`). |
+| **4** | `book` | `BK\d{8}` | Katalog buku global (`title`, `isbn13`, `pageCount`, `verificationStatus`). |
+| **5** | `book_author` | Composite PK | Tabel relasi M:N antara `book` dan `author`. |
+| **6** | `book_genre` | Composite PK | Tabel relasi M:N antara `book` dan `genre`. |
+| **7** | `app_user` | `US\d{8}` | Akun pengguna, `role` (`user`/`admin`), `timezone`, `maxConcurrentBooks`, `currentStreak`, `longestStreak`. |
+| **8** | `user_book` | `UB\d{8}` | Koleksi rak pribadi, `status`, `currentPage`, `startDate`, `endDate`, `dropReason`. |
+| **9** | `progress_log` | `PL\d{8}` | Histori sesi baca (`startPage`, `pagesRead`, `currentPage`, `minutesRead`, `note`). |
+| **10** | `reading_schedule` | `RS\d{8}` | Header jadwal baca aktif, target halaman harian, dan estimasi/prediksi selesai. |
+| **11** | `schedule_reading_day` | Composite PK | Pilihan hari baca dalam seminggu (`dayOfWeek` 1 sampai 7). |
+| **12** | `schedule_day` | `SD\d{8}` | Target baca harian pada tanggal kalender tertentu (`pending`, `completed`, `missed`). |
+| **13** | `badge` | `BD\d{8}` | Master lencana pencapaian (`criteriaType`: `streak_days`, `books_finished`, `pages_read`). |
+| **14** | `user_badge` | Composite PK | Daftar lencana yang sudah dibuka oleh pengguna (`awardedAt`). |
+| **15** | `reading_challenge` | `RC\d{8}` | Target tahunan jumlah buku dan halaman per pengguna. |
+| **16** | `user_sobat` | Composite PK | Relasi mengikuti antar pengguna pada fitur Sobat (`userID <> sobatUserID`). |
+| **17** | `sobat_celebration` | Composite PK | Catatan apresiasi pengguna terhadap aktivitas baca Sobat. |
 
 ---
 
-## 🛠️ Tech Stack & Cloud Hosting
+## Tech Stack
 
-- **Framework:** SvelteKit (Svelte 5 Runes) + TypeScript
-- **Styling:** Tailwind CSS v4 (Duolingo-inspired tactile UI)
-- **Cloud Database:** **Supabase** (Hosted PostgreSQL — tables created via Supabase SQL Editor or Table Editor)
-- **Web Hosting:** **Vercel**
-- **AI Integration (Planned):** Google Gemini API (Bring Your Own Key / BYOK)
+- **Frontend & Backend:** SvelteKit (`@sveltejs/kit` v3) + Svelte 5 Runes + TypeScript
+- **Styling:** Tailwind CSS v4
+- **Database:** PostgreSQL via **Supabase** (`postgres` client + Transaction Pooler)
+- **Authentication:** Session Cookie (`AUTH_SECRET`) + **Google OAuth** (`arctic`)
+- **AI (Opsional BYOK):** Google Gemini API via server proxy stateless (`/api/ai/gemini`)
+- **Deployment:** Vercel
 
 ---
 
-## 🚀 Getting Started
+## Langkah-Langkah Menjalankan Project (Local Setup)
 
-### 1. Run the App Locally (Currently on Mock Data)
+### Prasyarat
+- **Node.js** versi 20 atau lebih baru (`node -v`)
+- **npm** (`npm -v`)
+- Akun **Supabase** gratis ([supabase.com](https://supabase.com)) untuk database PostgreSQL
+
+### 1. Clone Repository & Install Dependencies
 ```bash
+git clone https://github.com/Abysswdh/kutubuku.git
+cd kutubuku
 npm install
+```
+
+### 2. Siapkan Database PostgreSQL di Supabase
+1. Buat project baru di [Supabase Dashboard](https://supabase.com/dashboard).
+2. Buka menu **SQL Editor** -> **New Query**.
+3. Jalankan file SQL berikut **secara berurutan**:
+   - Pertama: salin & jalankan seluruh isi [`db/schema.sql`](db/schema.sql) (membuat 17 tabel, constraints, dan index).
+   - Kedua: salin & jalankan seluruh isi [`db/reading_prediction.sql`](db/reading_prediction.sql) (membuat fungsi `calculate_reading_prediction`).
+   - Ketiga (opsional, disarankan untuk data awal): salin & jalankan [`db/seed.sql`](db/seed.sql).
+
+### 3. Konfigurasi Environment Variables (`.env`)
+Salin file `.env.example` menjadi `.env`:
+```bash
+cp .env.example .env
+```
+*(Di Windows PowerShell: `Copy-Item .env.example .env`)*
+
+Lalu isi nilai di dalam `.env`:
+```env
+# Ambil dari Supabase Dashboard -> Connect -> Transaction Pooler (port 6543)
+DATABASE_URL="postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres"
+
+# String acak minimal 32 karakter untuk signing session cookie
+AUTH_SECRET="ganti-dengan-string-acak-minimal-32-karakter"
+
+# Opsional: isi jika ingin mengaktifkan tombol "Lanjut dengan Google"
+# Redirect URI di Google Cloud Console: http://localhost:5173/auth/google/callback
+GOOGLE_CLIENT_ID=""
+GOOGLE_CLIENT_SECRET=""
+```
+
+### 4. Jalankan Development Server
+```bash
 npm run dev
 ```
-Open `http://localhost:5173`.
+Buka browser ke **`http://localhost:5173`**.
 
-### 2. Initialize Your Supabase Cloud Database
-Even though we host on **Supabase** (instead of Railway), Supabase is powered by PostgreSQL under the hood. Instead of manually clicking "Create Table" 15 times in the Supabase GUI:
-1. Create a free project at [supabase.com](https://supabase.com).
-2. In your Supabase sidebar, click **SQL Editor** → **New Query**.
-3. Copy-paste [`db/schema.sql`](db/schema.sql) and click **Run** (this creates all 15 tables and constraints in 1 second in your hosted Supabase database!).
-4. Copy-paste [`db/seed.sql`](db/seed.sql) and click **Run** to populate your Supabase tables with initial data.
+### 5. Menguji 3 Peran Pengguna (Guest, Reader, Administrator)
+- **Guest:** Langsung buka `http://localhost:5173` dan `/catalog` tanpa login.
+- **Reader:** Klik **Mulai Gratis** -> daftar akun baru di `/auth`, lalu selesaikan alur onboarding 9 langkah.
+- **Administrator:** Setelah mendaftar akun baru, ubah perannya lewat Supabase SQL Editor:
+  ```sql
+  UPDATE app_user
+  SET role = 'admin'
+  WHERE userEmail = 'email-admin-kamu@example.com';
+  ```
+  Lalu login ulang dengan akun tersebut untuk masuk ke **Panel Admin** (`/admin`).
+- **Kutu AI (Opsional):** Dapatkan API key gratis di [Google AI Studio](https://aistudio.google.com/apikey), lalu tempelkan di menu **Kutu AI** (`/ai`) atau **Pengaturan** (`/settings`).
+
+### 6. Verifikasi Typecheck & Production Build (Opsional)
+```bash
+npm run check
+npm run build
+```
 
 ---
 
-## 👥 Team — Class BH20 (BINUS University)
+## Anggota Tim (Class BH20, BINUS @Malang)
 
-| Name | Student ID | Role | GitHub |
-| :--- | :--- | :--- | :--- |
-| **Stella Olivia Setiadi** | 2902652922 | Frontend / UI Engineer | [@stellaollie](https://github.com/stellaollie) |
-| **Putra Abyasa Wedha** | 2902583635 | Fullstack / Database Engineer | [@Abysswdh](https://github.com/Abysswdh) |
-| **Ricky Satria Ardana** | 2902567631 | Backend / AI Integration | [@RickySAT](https://github.com/RickySAT) |
+| No | NIM | Nama | GitHub |
+| :- | :--- | :--- | :--- |
+| 1 | `2902583635` | **Putra Abyasa Wedha** | [@Abysswdh](https://github.com/Abysswdh) |
+| 2 | `2902567631` | **Ricky Satria Ardana** | [@RickySAT](https://github.com/RickySAT) |
+| 3 | `2902652922` | **Stella Olivia Setiadi** | [@stellaollie](https://github.com/stellaollie) |
