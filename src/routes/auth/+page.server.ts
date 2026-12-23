@@ -37,12 +37,23 @@ export const actions: Actions = {
 				)
 			});
 		}
-		if (userEmail.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
+		const isValidEmail =
+			userEmail.length >= 3 &&
+			userEmail.length <= 100 &&
+			!/\s/.test(userEmail) &&
+			!/^@|@$/.test(userEmail) &&
+			(userEmail.includes('@') || userEmail.includes('.'));
+
+		if (!isValidEmail) {
 			return fail(400, {
 				mode: 'register' as const,
 				userName,
 				userEmail,
-				error: t(lang, 'Masukkan alamat email yang valid.', 'Please enter a valid email address.')
+				error: t(
+					lang,
+					'Masukkan email yang valid (mis. kamu@gmail.com atau nama@kutubuku.dev).',
+					'Please enter a valid email (e.g. you@gmail.com or name@kutubuku.dev).'
+				)
 			});
 		}
 		if (password.length < 6 || password.length > MAX_PASSWORD_LENGTH) {

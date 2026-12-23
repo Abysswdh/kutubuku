@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import { t, type Lang } from '$lib/i18n';
 	import Icon from '$lib/components/Icon.svelte';
@@ -8,6 +9,9 @@
 
 	let lang = $derived<Lang>(page.data.lang === 'en' ? 'en' : 'id');
 	let mode = $state<'register' | 'login'>('register');
+	let userName = $state('');
+	let userEmail = $state('');
+	let password = $state('');
 	let submitting = $state(false);
 	let dismissedError = $state(false);
 	let initializedMode = $state(false);
@@ -15,6 +19,12 @@
 	$effect(() => {
 		if (form?.mode) {
 			mode = form.mode;
+			if ('userName' in form && typeof form.userName === 'string' && form.userName) {
+				userName = form.userName;
+			}
+			if (typeof form.userEmail === 'string' && form.userEmail) {
+				userEmail = form.userEmail;
+			}
 			dismissedError = false;
 			initializedMode = true;
 		} else if (!initializedMode) {
@@ -167,7 +177,14 @@
 		<form
 			method="POST"
 			action={mode === 'register' ? '?/register' : '?/login'}
-			onsubmit={() => (submitting = true)}
+			use:enhance={() => {
+				submitting = true;
+				dismissedError = false;
+				return async ({ update }) => {
+					submitting = false;
+					await update({ reset: false });
+				};
+			}}
 			class="space-y-3.5"
 		>
 			{#if mode === 'register'}
@@ -182,7 +199,7 @@
 						minlength="2"
 						maxlength="100"
 						autocomplete="name"
-						value={form && 'userName' in form ? (form.userName ?? '') : ''}
+						bind:value={userName}
 						placeholder={t(lang, 'mis. Putra Adiwijaya', 'e.g. Putra Adiwijaya')}
 						class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
 					/>
@@ -192,13 +209,17 @@
 			<label class="block space-y-1">
 				<span class="text-xs font-extrabold text-zinc-700">Email</span>
 				<input
-					type="email"
+					type="text"
+					inputmode="email"
+					autocapitalize="none"
+					spellcheck="false"
 					name="userEmail"
 					required
+					minlength="3"
 					maxlength="100"
 					autocomplete="email"
-					value={form?.userEmail ?? ''}
-					placeholder={t(lang, 'kamu@contoh.com', 'you@example.com')}
+					bind:value={userEmail}
+					placeholder={t(lang, 'kamu@kutubuku.dev', 'you@kutubuku.dev')}
 					class="w-full rounded-xl border-2 border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-accent focus:bg-white focus:outline-none"
 				/>
 			</label>
@@ -214,6 +235,7 @@
 					minlength={mode === 'register' ? 6 : 1}
 					maxlength="128"
 					autocomplete={mode === 'register' ? 'new-password' : 'current-password'}
+					bind:value={password}
 					placeholder={mode === 'register'
 						? t(lang, 'Minimal 6 karakter', 'At least 6 characters')
 						: t(lang, 'Kata sandimu', 'Your password')}
