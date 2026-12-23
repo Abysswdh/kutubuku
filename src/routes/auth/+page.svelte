@@ -13,31 +13,8 @@
 	let userEmail = $state('');
 	let password = $state('');
 	let submitting = $state(false);
-	let dismissedError = $state(false);
-	let initializedMode = $state(false);
-
-	$effect(() => {
-		if (form?.mode) {
-			mode = form.mode;
-			if ('userName' in form && typeof form.userName === 'string' && form.userName) {
-				userName = form.userName;
-			}
-			if (typeof form.userEmail === 'string' && form.userEmail) {
-				userEmail = form.userEmail;
-			}
-			dismissedError = false;
-			initializedMode = true;
-		} else if (!initializedMode) {
-			mode = data.initialMode === 'login' ? 'login' : 'register';
-			initializedMode = true;
-		}
-	});
-
-	function switchMode(next: 'register' | 'login') {
-		if (mode === next) return;
-		mode = next;
-		dismissedError = true;
-	}
+	let errorMessage = $state<string | null>(null);
+	let initialized = $state(false);
 
 	let oauthErrorMessages = $derived<Record<string, string>>({
 		google_not_configured: t(
@@ -62,15 +39,31 @@
 		)
 	});
 
-	let bannerError = $derived(
-		dismissedError
-			? null
-			: (form?.error ??
-					(data.oauthError
-						? (oauthErrorMessages[data.oauthError] ??
-								t(lang, 'Autentikasi gagal.', 'Authentication failed.'))
-						: null))
-	);
+	$effect(() => {
+		if (!initialized) {
+			mode = form?.mode ?? (data.initialMode === 'login' ? 'login' : 'register');
+			if (form && 'userName' in form && typeof form.userName === 'string') {
+				userName = form.userName;
+			}
+			if (form?.userEmail) {
+				userEmail = form.userEmail;
+			}
+			if (form?.error) {
+				errorMessage = form.error;
+			} else if (data.oauthError) {
+				errorMessage =
+					oauthErrorMessages[data.oauthError] ??
+					t(lang, 'Autentikasi gagal.', 'Authentication failed.');
+			}
+			initialized = true;
+		}
+	});
+
+	function switchMode(next: 'register' | 'login') {
+		if (mode === next) return;
+		mode = next;
+		errorMessage = null;
+	}
 </script>
 
 <svelte:head>
@@ -166,10 +159,10 @@
 			<div class="h-px flex-1 bg-zinc-200"></div>
 		</div>
 
-		{#if bannerError}
+		{#if errorMessage}
 			<div class="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
 				<Icon name="alert-triangle" class="h-4 w-4 shrink-0" />
-				<span>{bannerError}</span>
+				<span>{errorMessage}</span>
 			</div>
 		{/if}
 
@@ -179,10 +172,25 @@
 			action={mode === 'register' ? '?/register' : '?/login'}
 			use:enhance={() => {
 				submitting = true;
-				dismissedError = false;
-				return async ({ update }) => {
-					submitting = false;
-					await update({ reset: false });
+				errorMessage = null;
+				return async ({ result, update }) => {
+					try {
+						if (result.type === 'failure') {
+							const payload = result.data as { error?: string } | undefined;
+							errorMessage =
+								payload?.error ??
+								t(lang, 'Terjadi kesalahan. Silakan coba lagi.', 'Something went wrong. Please try again.');
+						} else if (result.type === 'error') {
+							errorMessage = t(
+								lang,
+								'Gagal terhubung ke server. Coba lagi sebentar.',
+								'Could not reach the server. Please try again.'
+							);
+						}
+						await update({ reset: false });
+					} finally {
+						submitting = false;
+					}
 				};
 			}}
 			class="space-y-3.5"
